@@ -83,7 +83,7 @@ export const getFeePayment = asyncHandler(async (req, res) => {
 
 const normalizeFeeType = value => {
   if (!value) return value;
-  return String(value).trim().replace(/\\s+Fee$/i, '');
+  return String(value).trim().replace(/\s+Fee$/i, '');
 };
 
 const normalizePaymentMode = value => {
@@ -93,7 +93,7 @@ const normalizePaymentMode = value => {
 
 const normalizeMonthYear = (monthValue, yearValue, paymentDate) => {
   if (!monthValue) return { month: undefined, year: yearValue };
-  const match = String(monthValue).trim().match(/^([A-Za-z]+)(?:\\s+(\\d{4}))?$/);
+  const match = String(monthValue).trim().match(/^([A-Za-z]+)(?:\s+(\d{4}))?$/);
   if (!match) {
     const e = new Error('Month must be a month name, optionally followed by a year');
     e.status = 400;
