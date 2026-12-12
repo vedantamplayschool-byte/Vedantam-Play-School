@@ -6,7 +6,7 @@ import cloudinary from '../config/cloudinary.js';
 import { env } from '../config/env.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const privateDir = path.resolve(here, '..', '..', 'private-uploads');
+const privateDir = path.resolve(process.env.PRIVATE_UPLOADS_DIR || path.join(here, '..', '..', '..', '..', 'vedantam-private-uploads'));
 const signatures = [
   { mime: 'application/pdf', test: b => b.length >= 5 && b.subarray(0,5).toString('ascii') === '%PDF-' },
   { mime: 'image/jpeg', test: b => b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255 },
@@ -33,6 +33,7 @@ export const savePrivateStudentDocument = async file => {
     });
     return { storageKey:`cloudinary:${resourceType}:${result.public_id}:${ext}`, mimeType, originalName, fileType:ext === 'pdf' ? 'pdf' : 'image' };
   }
+  if (env.nodeEnv === 'production') throw Object.assign(new Error('Private cloud storage is not configured; refusing to store student documents on ephemeral or web-served disk.'), { status: 503 });
   await fs.mkdir(privateDir,{recursive:true,mode:0o700});
   await fs.writeFile(path.join(privateDir,`${id}.${ext}`),file.buffer,{flag:'wx',mode:0o600});
   return { storageKey:`local:${id}.${ext}`, mimeType, originalName, fileType:ext === 'pdf' ? 'pdf' : 'image' };
