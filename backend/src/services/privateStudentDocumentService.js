@@ -14,14 +14,14 @@ const signatures = [
   { mime: 'image/gif', test: b => b.length >= 6 && ['GIF87a','GIF89a'].includes(b.subarray(0,6).toString('ascii')) },
   { mime: 'image/webp', test: b => b.length >= 12 && b.subarray(0,4).toString('ascii') === 'RIFF' && b.subarray(8,12).toString('ascii') === 'WEBP' }
 ];
-const verify = file => {
+export const verifyPrivateStudentDocument = file => {
   if (!file?.buffer?.length) throw Object.assign(new Error('Document file is empty'), { status: 400 });
   const sig = signatures.find(x => x.test(file.buffer));
   if (!sig || sig.mime !== file.mimetype) throw Object.assign(new Error('File content does not match an allowed PDF or image type'), { status: 400 });
   return sig.mime;
 };
 export const savePrivateStudentDocument = async file => {
-  const mimeType = verify(file);
+  const mimeType = verifyPrivateStudentDocument(file);
   const ext = mimeType === 'application/pdf' ? 'pdf' : mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : mimeType === 'image/gif' ? 'gif' : 'webp';
   const id = randomUUID();
   const originalName = path.basename(file.originalname || `document.${ext}`).replace(/[^a-z0-9._-]/gi, '-').slice(0,120);
