@@ -15,15 +15,18 @@ const todayRange = () => {
 
 /* A missing class assignment must never grant access to every student. */
 const assignedStudentIds = async (teacher, activeSession) => {
-  if (!teacher.assignedProgram && !teacher.assignedSection) return [];
-  const filter = { isActive: true };
-  if (teacher.assignedProgram) filter.program = teacher.assignedProgram;
+  if (!activeSession || !teacher?.assignedProgram) return [];
+  const filter = { isActive: true, session: activeSession._id, program: teacher.assignedProgram };
   if (teacher.assignedSection) filter.section = teacher.assignedSection;
-  if (activeSession) filter.session = activeSession._id;
   return Student.distinct('_id', filter);
 };
 
 const assertHomeworkAssignment = (teacher, program, section) => {
+  if (!teacher?.assignedProgram) {
+    const e = new Error('Your account has no assigned program. Contact the school administrator.');
+    e.status = 403;
+    throw e;
+  }
   if (!program) {
     const e = new Error('A program is required to create homework');
     e.status = 400;
