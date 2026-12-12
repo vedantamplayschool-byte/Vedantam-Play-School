@@ -6,11 +6,10 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok } from '../utils/apiResponse.js';
 import { buildQuery, paginate } from '../utils/apiFeatures.js';
 
-/* ── Receipt-number generator: VPS-2024-00001 ────────────────────── */
 async function generateReceiptNumber() {
-  const year   = new Date().getFullYear();
+  const year = new Date().getFullYear();
   const prefix = `VPS-${year}-`;
-  const last   = await FeePayment.findOne(
+  const last = await FeePayment.findOne(
     { receiptNumber: { $regex: `^${prefix}` } },
     { receiptNumber: 1 }
   ).sort({ receiptNumber: -1 });
@@ -18,19 +17,13 @@ async function generateReceiptNumber() {
   return `${prefix}${String(seq).padStart(5, '0')}`;
 }
 
-/* ═══════════════ FEE STRUCTURE ═══════════════════════════════════ */
-
 export const listFeeStructures = asyncHandler(async (req, res) => {
   const filter = {};
-  if (req.query.session) filter.session  = req.query.session;
-  if (req.query.program) filter.program  = req.query.program;
-  if (req.query.feeType) filter.feeType  = req.query.feeType;
+  if (req.query.session) filter.session = req.query.session;
+  if (req.query.program) filter.program = req.query.program;
+  if (req.query.feeType) filter.feeType = req.query.feeType;
   if (req.query.isActive !== undefined) filter.isActive = req.query.isActive === 'true';
-
-  const { items, pagination } = await paginate(
-    FeeStructure, filter, req.query,
-    [{ path: 'session', select: 'name' }]
-  );
+  const { items, pagination } = await paginate(FeeStructure, filter, req.query, [{ path: 'session', select: 'name' }]);
   ok(res, { data: items, pagination });
 });
 
@@ -51,9 +44,7 @@ export const createFeeStructure = asyncHandler(async (req, res) => {
 });
 
 export const updateFeeStructure = asyncHandler(async (req, res) => {
-  const doc = await FeeStructure.findByIdAndUpdate(req.params.id, req.body, {
-    new: true, runValidators: true
-  });
+  const doc = await FeeStructure.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
   if (!doc) { const e = new Error('Fee structure not found'); e.status = 404; throw e; }
   ok(res, { message: 'Fee structure updated', data: doc });
 });
@@ -64,25 +55,19 @@ export const deleteFeeStructure = asyncHandler(async (req, res) => {
   ok(res, { message: 'Fee structure deleted' });
 });
 
-/* ═══════════════ FEE PAYMENTS ════════════════════════════════════ */
-
 export const listFeePayments = asyncHandler(async (req, res) => {
   const filter = buildQuery(req.query, []);
-  if (req.query.student)  filter.student  = req.query.student;
-  if (req.query.session)  filter.session  = req.query.session;
-  if (req.query.status)   filter.status   = req.query.status;
-  if (req.query.feeType)  filter.feeType  = req.query.feeType;
-  if (req.query.month)    filter.month    = req.query.month;
-  if (req.query.year)     filter.year     = Number(req.query.year);
-
-  const { items, pagination } = await paginate(
-    FeePayment, filter, req.query,
-    [
-      { path: 'student', select: 'studentName admissionNumber program section' },
-      { path: 'session', select: 'name' },
-      { path: 'paidBy',  select: 'name email' }
-    ]
-  );
+  if (req.query.student) filter.student = req.query.student;
+  if (req.query.session) filter.session = req.query.session;
+  if (req.query.status) filter.status = req.query.status;
+  if (req.query.feeType) filter.feeType = req.query.feeType;
+  if (req.query.month) filter.month = req.query.month;
+  if (req.query.year) filter.year = Number(req.query.year);
+  const { items, pagination } = await paginate(FeePayment, filter, req.query, [
+    { path: 'student', select: 'studentName admissionNumber program section' },
+    { path: 'session', select: 'name' },
+    { path: 'paidBy', select: 'name email' }
+  ]);
   ok(res, { data: items, pagination });
 });
 
@@ -97,30 +82,44 @@ export const getFeePayment = asyncHandler(async (req, res) => {
 });
 
 export const createFeePayment = asyncHandler(async (req, res) => {
-  const payload = { ...req.body };
-  payload.receiptNumber = await generateReceiptNumber();
-  payload.paidBy        = req.admin.id;
+  const allowed = ['student', 'session', 'feeStructure', 'feeType', 'month', 'year',
+    'baseAmount', 'discount', 'discountReason', 'scholarship', 'lateFee',
+    'amountPaid', 'paymentDate', 'paymentMode', 'chequeNumber', 'transactionId', 'notes'];
+  const payload = Object.fromEntries(allowed.filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
+
+  if (!payload.student) { const e = new Error('Student is required'); e.status = 400; throw e; }
+  const student = await Student.findById(payload.student, 'parent');
+  if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  if (!payload.parent && student.parent) payload.parent = student.parent;
 
   if (!payload.session) {
     const active = await AcademicSession.findOne({ isActive: true });
     if (active) payload.session = active._id;
   }
+  if (!payload.session) { const e = new Error('An active academic session is required'); e.status = 400; throw e; }
 
-  // Fetch parent from student if not provided
-  if (!payload.parent && payload.student) {
-    const stu = await Student.findById(payload.student, 'parent');
-    if (stu?.parent) payload.parent = stu.parent;
-  }
-
+  payload.receiptNumber = await generateReceiptNumber();
+  payload.paidBy = req.admin._id;
   const doc = await FeePayment.create(payload);
   ok(res, { status: 201, message: 'Payment recorded', data: doc });
 });
 
 export const updateFeePayment = asyncHandler(async (req, res) => {
-  const doc = await FeePayment.findByIdAndUpdate(req.params.id, req.body, {
-    new: true, runValidators: true
-  });
+  // Receipt identity, student, session and calculated totals are immutable here.
+  // A payment adjustment can change only payment transaction details.
+  const editable = ['amountPaid', 'paymentDate', 'paymentMode', 'chequeNumber', 'transactionId', 'notes'];
+  const doc = await FeePayment.findById(req.params.id);
   if (!doc) { const e = new Error('Fee payment not found'); e.status = 404; throw e; }
+
+  for (const key of editable) {
+    if (req.body[key] !== undefined) doc[key] = req.body[key];
+  }
+  if (doc.amountPaid < 0 || doc.amountPaid > doc.totalAmount) {
+    const e = new Error('Amount paid must be between 0 and the total fee amount');
+    e.status = 400;
+    throw e;
+  }
+  await doc.save();
   ok(res, { message: 'Fee payment updated', data: doc });
 });
 
@@ -130,36 +129,27 @@ export const deleteFeePayment = asyncHandler(async (req, res) => {
   ok(res, { message: 'Fee payment deleted' });
 });
 
-/* ── SUMMARY: dues for a student ────────────────────────────────── */
 export const studentFeeSummary = asyncHandler(async (req, res) => {
   const { studentId } = req.params;
-  const payments = await FeePayment.find({ student: studentId })
-    .populate('session', 'name')
-    .sort('-createdAt');
-
-  const totalPaid    = payments.filter(p => ['Paid','Partial'].includes(p.status)).reduce((s, p) => s + p.amountPaid, 0);
+  const payments = await FeePayment.find({ student: studentId }).populate('session', 'name').sort('-createdAt');
+  const totalPaid = payments.filter(p => ['Paid', 'Partial'].includes(p.status)).reduce((s, p) => s + p.amountPaid, 0);
   const totalBalance = payments.reduce((s, p) => s + (p.balance || 0), 0);
-
   ok(res, { data: { payments, totalPaid, totalBalance } });
 });
 
-/* ── MONTHLY COLLECTION SUMMARY ─────────────────────────────────── */
 export const monthlyCollection = asyncHandler(async (req, res) => {
-  const year    = Number(req.query.year || new Date().getFullYear());
+  const year = Number(req.query.year || new Date().getFullYear());
   const session = req.query.session;
-  const filter  = { year, status: { $in: ['Paid', 'Partial'] } };
+  const filter = { year, status: { $in: ['Paid', 'Partial'] } };
   if (session) filter.session = session;
-
-  const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const agg = await FeePayment.aggregate([
     { $match: filter },
     { $group: { _id: '$month', total: { $sum: '$amountPaid' }, count: { $sum: 1 } } }
   ]);
-
-  const result = months.map(m => {
-    const found = agg.find(a => a._id === m);
-    return { month: m, total: found?.total || 0, count: found?.count || 0 };
+  const result = months.map(month => {
+    const found = agg.find(item => item._id === month);
+    return { month, total: found?.total || 0, count: found?.count || 0 };
   });
-
   ok(res, { data: result });
 });
