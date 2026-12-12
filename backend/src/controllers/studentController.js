@@ -6,6 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok }           from '../utils/apiResponse.js';
 import { buildQuery, paginate } from '../utils/apiFeatures.js';
 import { uploadImage }  from '../services/uploadService.js';
+import { savePrivateStudentDocument, deliverPrivateStudentDocument } from '../services/privateStudentDocumentService.js';
 
 /* ── Admission-number generator: VPS/2024/00001 ─────────────────── */
 async function generateAdmissionNumber() {
@@ -153,6 +154,16 @@ export const addDocument = asyncHandler(async (req, res) => {
   ok(res, { message: 'Document added', data: doc });
 });
 
+
+export const downloadStudentDocument = asyncHandler(async (req, res) => {
+  const student = await Student.findById(req.params.id).select('+documents.storageKey');
+  if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  const document = student.documents.id(req.params.docId);
+  if (!document) { const e = new Error('Document not found'); e.status = 404; throw e; }
+  if (!document.isPrivate) { const e = new Error('Legacy document requires migration before private download'); e.status = 409; throw e; }
+  return deliverPrivateStudentDocument(document, res);
+});
+
 /* ── DELETE DOCUMENT ─────────────────────────────────────────────── */
 export const deleteDocument = asyncHandler(async (req, res) => {
   const doc = await Student.findByIdAndUpdate(
@@ -167,14 +178,18 @@ export const deleteDocument = asyncHandler(async (req, res) => {
 /* ── REPLACE DOCUMENT ────────────────────────────────────────────── */
 export const replaceDocument = asyncHandler(async (req, res) => {
   if (!req.file) { const e = new Error('Replacement file is required'); e.status = 400; throw e; }
-  const uploaded = await uploadImage(req.file, 'vedantam/student-docs', req);
+  const stored = await savePrivateStudentDocument(req.file);
   const doc = await Student.findOneAndUpdate(
     { _id: req.params.id, 'documents._id': req.params.docId },
     {
       $set: {
-        'documents.$.url':      uploaded.url,
-        'documents.$.publicId': uploaded.publicId,
-        'documents.$.fileType': req.file.mimetype?.includes('pdf') ? 'pdf' : 'image',
+        'documents.$.url': null,
+        'documents.$.publicId': null,
+        'documents.$.storageKey': stored.storageKey,
+        'documents.$.mimeType': stored.mimeType,
+        'documents.$.originalName': stored.originalName,
+        'documents.$.isPrivate': true,
+        'documents.$.fileType': stored.fileType,
         'documents.$.uploadedAt': new Date(),
         ...(req.body.label    ? { 'documents.$.label':    req.body.label }    : {}),
         ...(req.body.category ? { 'documents.$.category': req.body.category } : {}),
