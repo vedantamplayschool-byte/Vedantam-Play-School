@@ -13,7 +13,7 @@ const todayRange = () => {
   return { start, end };
 };
 
-/* Never interpret a missing class assignment as permission to see every child. */
+/* A missing class assignment must never grant access to every student. */
 const assignedStudentIds = async (teacher, activeSession) => {
   if (!teacher.assignedProgram && !teacher.assignedSection) return [];
   const filter = { isActive: true };
@@ -21,6 +21,24 @@ const assignedStudentIds = async (teacher, activeSession) => {
   if (teacher.assignedSection) filter.section = teacher.assignedSection;
   if (activeSession) filter.session = activeSession._id;
   return Student.distinct('_id', filter);
+};
+
+const assertHomeworkAssignment = (teacher, program, section) => {
+  if (!program) {
+    const e = new Error('A program is required to create homework');
+    e.status = 400;
+    throw e;
+  }
+  if (teacher.assignedProgram && program !== teacher.assignedProgram) {
+    const e = new Error('You can only manage homework for your assigned program');
+    e.status = 403;
+    throw e;
+  }
+  if (teacher.assignedSection && section !== teacher.assignedSection) {
+    const e = new Error('You can only manage homework for your assigned section');
+    e.status = 403;
+    throw e;
+  }
 };
 
 export const teacherDashboard = asyncHandler(async (req, res) => {
@@ -38,6 +56,7 @@ export const teacherDashboard = asyncHandler(async (req, res) => {
     Homework.countDocuments({ teacher: teacher._id, dueDate: { $gte: start, $lte: end }, isActive: true }),
     TeacherAttendance.findOne({ teacher: teacher._id, date: { $gte: start, $lte: end } }).lean(),
     studentIds.length ? Student.find({ _id: { $in: studentIds } })
+      .select('studentName admissionNumber program section photoUrl')
       .sort('-createdAt').limit(5).lean() : Promise.resolve([])
   ]);
 
@@ -46,21 +65,12 @@ export const teacherDashboard = asyncHandler(async (req, res) => {
 
   ok(res, { data: {
     teacher: {
-      name: teacher.name,
-      employeeId: teacher.employeeId,
-      designation: teacher.designation,
-      photoUrl: teacher.photoUrl,
-      assignedProgram: teacher.assignedProgram,
-      assignedSection: teacher.assignedSection,
-      mustChangePassword: teacher.mustChangePassword
+      name: teacher.name, employeeId: teacher.employeeId, designation: teacher.designation,
+      photoUrl: teacher.photoUrl, assignedProgram: teacher.assignedProgram,
+      assignedSection: teacher.assignedSection, mustChangePassword: teacher.mustChangePassword
     },
-    activeSession,
-    totalStudents: studentIds.length,
-    todayAttendance: attSummary,
-    pendingLeaves,
-    todayHomework,
-    myTodayAttendance,
-    recentStudents
+    activeSession, totalStudents: studentIds.length, todayAttendance: attSummary,
+    pendingLeaves, todayHomework, myTodayAttendance, recentStudents
   } });
 });
 
@@ -82,28 +92,32 @@ export const listHomework = asyncHandler(async (req, res) => {
 });
 
 export const createHomework = asyncHandler(async (req, res) => {
+  const teacher = req.teacher;
+  const program = req.body.program || teacher.assignedProgram;
+  const section = req.body.section || teacher.assignedSection;
+  assertHomeworkAssignment(teacher, program, section);
   const activeSession = await AcademicSession.findOne({ isActive: true }).lean();
   const doc = await Homework.create({
-    title: req.body.title,
-    description: req.body.description,
-    program: req.body.program || req.teacher.assignedProgram,
-    section: req.body.section || req.teacher.assignedSection,
-    dueDate: req.body.dueDate,
-    teacher: req.teacher._id,
-    session: activeSession?._id
+    program, section, subject: req.body.subject,
+    title: req.body.title, description: req.body.description,
+    dueDate: req.body.dueDate, teacher: teacher._id, session: activeSession?._id
   });
   ok(res, { status: 201, message: 'Homework created', data: doc });
 });
 
 export const updateHomework = asyncHandler(async (req, res) => {
-  const allowed = ['title', 'description', 'program', 'section', 'dueDate', 'isActive'];
-  const changes = Object.fromEntries(allowed.filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
-  const doc = await Homework.findOneAndUpdate(
-    { _id: req.params.id, teacher: req.teacher._id },
-    changes,
-    { new: true, runValidators: true }
-  );
+  const teacher = req.teacher;
+  const doc = await Homework.findOne({ _id: req.params.id, teacher: teacher._id });
   if (!doc) { const e = new Error('Homework not found'); e.status = 404; throw e; }
+
+  const program = req.body.program ?? doc.program;
+  const section = req.body.section ?? doc.section;
+  assertHomeworkAssignment(teacher, program, section);
+
+  for (const key of ['program', 'section', 'subject', 'title', 'description', 'dueDate', 'isActive']) {
+    if (req.body[key] !== undefined) doc[key] = req.body[key];
+  }
+  await doc.save();
   ok(res, { message: 'Homework updated', data: doc });
 });
 
@@ -120,10 +134,8 @@ export const listMyLeaveRequests = asyncHandler(async (req, res) => {
 
 export const createLeaveRequest = asyncHandler(async (req, res) => {
   const doc = await LeaveRequest.create({
-    date: req.body.date,
-    leaveType: req.body.leaveType,
-    reason: req.body.reason,
-    teacher: req.teacher._id
+    date: req.body.date, endDate: req.body.endDate, days: req.body.days,
+    type: req.body.type, reason: req.body.reason, teacher: req.teacher._id
   });
   ok(res, { status: 201, message: 'Leave request submitted', data: doc });
 });
@@ -135,16 +147,11 @@ export const todayStudentAttendance = asyncHandler(async (req, res) => {
   const students = ids.length ? await Student.find({ _id: { $in: ids } })
     .select('studentName admissionNumber program section rollNumber photoUrl')
     .sort('rollNumber studentName').lean() : [];
-
   const attendance = students.length ? await StudentAttendance.find({
     student: { $in: students.map(student => student._id) },
     date: { $gte: start, $lte: end }
   }).lean() : [];
-
   const attMap = {};
   attendance.forEach(item => { attMap[String(item.student)] = item.status; });
-  ok(res, { data: students.map(student => ({
-    ...student,
-    attendanceStatus: attMap[String(student._id)] || null
-  })) });
+  ok(res, { data: students.map(student => ({ ...student, attendanceStatus: attMap[String(student._id)] || null })) });
 });
