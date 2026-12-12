@@ -88,6 +88,26 @@ export const createFeePayment = asyncHandler(async (req, res) => {
   const payload = Object.fromEntries(allowed.filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
 
   if (!payload.student) { const e = new Error('Student is required'); e.status = 400; throw e; }
+  const numericFields = ['baseAmount', 'discount', 'scholarship', 'lateFee', 'amountPaid'];
+  for (const key of numericFields) {
+    if (payload[key] !== undefined && (!Number.isFinite(Number(payload[key])) || Number(payload[key]) < 0)) {
+      const e = new Error(`${key} must be a valid non-negative amount`);
+      e.status = 400;
+      throw e;
+    }
+  }
+  if (payload.baseAmount === undefined) {
+    const e = new Error('Base amount is required');
+    e.status = 400;
+    throw e;
+  }
+  const calculatedTotal = Number(payload.baseAmount) - Number(payload.discount || 0)
+    - Number(payload.scholarship || 0) + Number(payload.lateFee || 0);
+  if (calculatedTotal < 0 || Number(payload.amountPaid || 0) > calculatedTotal) {
+    const e = new Error('Discounts cannot exceed the fee and amount paid cannot exceed the total');
+    e.status = 400;
+    throw e;
+  }
   const student = await Student.findById(payload.student, 'parent');
   if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
   if (!payload.parent && student.parent) payload.parent = student.parent;
@@ -114,7 +134,7 @@ export const updateFeePayment = asyncHandler(async (req, res) => {
   for (const key of editable) {
     if (req.body[key] !== undefined) doc[key] = req.body[key];
   }
-  if (doc.amountPaid < 0 || doc.amountPaid > doc.totalAmount) {
+  if (!Number.isFinite(Number(doc.amountPaid)) || doc.amountPaid < 0 || doc.amountPaid > doc.totalAmount) {
     const e = new Error('Amount paid must be between 0 and the total fee amount');
     e.status = 400;
     throw e;
