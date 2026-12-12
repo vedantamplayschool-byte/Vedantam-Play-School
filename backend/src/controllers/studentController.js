@@ -136,32 +136,17 @@ export const restoreStudent = asyncHandler(async (req, res) => {
 /* ── ADD DOCUMENT ────────────────────────────────────────────────── */
 export const addDocument = asyncHandler(async (req, res) => {
   if (!req.file) { const e = new Error('Document file is required'); e.status = 400; throw e; }
-  const uploaded  = await uploadImage(req.file, 'vedantam/student-docs', req);
-  const docEntry  = {
-    category:  req.body.category || 'Other',
-    docType:   req.body.docType  || 'Other',
-    label:     req.body.label    || req.body.docType || 'Document',
-    url:       uploaded.url,
-    publicId:  uploaded.publicId,
-    fileType:  req.file.mimetype?.includes('pdf') ? 'pdf' : 'image'
+  const stored = await savePrivateStudentDocument(req.file);
+  const docEntry = {
+    category: req.body.category || 'Other',
+    docType: req.body.docType || 'Other',
+    label: req.body.label || req.body.docType || 'Document',
+    ...stored,
+    isPrivate: true
   };
-  const doc = await Student.findByIdAndUpdate(
-    req.params.id,
-    { $push: { documents: docEntry } },
-    { new: true }
-  );
+  const doc = await Student.findByIdAndUpdate(req.params.id, { $push: { documents: docEntry } }, { new: true });
   if (!doc) { const e = new Error('Student not found'); e.status = 404; throw e; }
   ok(res, { message: 'Document added', data: doc });
-});
-
-
-export const downloadStudentDocument = asyncHandler(async (req, res) => {
-  const student = await Student.findById(req.params.id).select('+documents.storageKey +documents.mimeType +documents.originalName');
-  if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
-  const document = student.documents.id(req.params.docId);
-  if (!document) { const e = new Error('Document not found'); e.status = 404; throw e; }
-  if (!document.isPrivate) { const e = new Error('Legacy document requires migration before private download'); e.status = 409; throw e; }
-  return deliverPrivateStudentDocument(document, res);
 });
 
 /* ── DELETE DOCUMENT ─────────────────────────────────────────────── */
