@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import { env, validateEnv } from '../config/env.js';
-import { savePrivateStudentDocument, verifyPrivateStudentDocument } from '../services/privateStudentDocumentService.js';
+import { savePrivateStudentDocument, deletePrivateStudentDocument, verifyPrivateStudentDocument } from '../services/privateStudentDocumentService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '..', '..', 'uploads');
@@ -54,12 +54,15 @@ async function readLegacyDocument(document) {
   if (declaredLength > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
   const buffer = Buffer.from(await response.arrayBuffer());
   if (buffer.length > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
-  const mimetype = response.headers.get('content-type')?.split(';')[0] || mimeFrom(document.fileType, url.href);
+  const mimetype = mimeFrom(document.fileType, url.href);
   return { buffer, mimetype, originalname: document.label || path.basename(url.pathname) };
 }
 
 async function main() {
   validateEnv();
+  if (apply && process.env.MIGRATE_PRIVATE_DOCS_BACKUP_VERIFIED !== 'YES') {
+    throw new Error('Apply requires MIGRATE_PRIVATE_DOCS_BACKUP_VERIFIED=YES after a verified, restorable MongoDB backup.');
+  }
   if (!env.cloudinary.cloudName || !env.cloudinary.apiKey || !env.cloudinary.apiSecret) {
     throw new Error('Cloudinary credentials are required. Configure authenticated private storage before migration.');
   }
@@ -83,16 +86,21 @@ async function main() {
           }
           const stored = await savePrivateStudentDocument(file);
           const result = await Student.updateOne(
-            { _id: student._id, 'documents._id': document._id, 'documents.isPrivate': { $ne: true } },
+            { _id: student._id, 'documents._id': document._id, 'documents.isPrivate': { $ne: true }, 'documents.storageKey': { $exists: false } },
             { $set: {
               'documents.$.storageKey': stored.storageKey,
               'documents.$.mimeType': stored.mimeType,
               'documents.$.originalName': stored.originalName,
               'documents.$.fileType': stored.fileType,
+              'documents.$.url': null,
+              'documents.$.publicId': null,
               'documents.$.isPrivate': true
             } }
           );
-          if (result.modifiedCount !== 1) throw new Error('MongoDB document reference update did not match exactly one record');
+          if (result.modifiedCount !== 1) {
+            await deletePrivateStudentDocument(stored.storageKey);
+            throw new Error('MongoDB document reference update did not match exactly one record; uploaded private copy rolled back');
+          }
           migrated++;
           console.log(`MIGRATED student=${student._id} document=${document._id}`);
         } catch (error) {
