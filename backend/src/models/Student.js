@@ -23,7 +23,11 @@ const documentSchema = new mongoose.Schema(
       default: 'Other'
     },
     label:       { type: String, trim: true },       // custom label
-    url:         String,
+    url:          String, // Legacy public URL only; new uploads use private storage
+    storageKey:   { type: String, select: false },
+    mimeType:     { type: String, select: false },
+    originalName: { type: String, select: false },
+    isPrivate:    { type: Boolean, default: false },
     publicId:    String,                              // Cloudinary publicId
     fileType:    { type: String, trim: true },        // 'image' | 'pdf'
     isVerified:  { type: Boolean, default: false },

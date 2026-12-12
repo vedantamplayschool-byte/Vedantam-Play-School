@@ -6,6 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok }           from '../utils/apiResponse.js';
 import { buildQuery, paginate } from '../utils/apiFeatures.js';
 import { uploadImage }  from '../services/uploadService.js';
+import { savePrivateStudentDocument, deliverPrivateStudentDocument, deletePrivateStudentDocument } from '../services/privateStudentDocumentService.js';
 
 /* ── Admission-number generator: VPS/2024/00001 ─────────────────── */
 async function generateAdmissionNumber() {
@@ -135,56 +136,84 @@ export const restoreStudent = asyncHandler(async (req, res) => {
 /* ── ADD DOCUMENT ────────────────────────────────────────────────── */
 export const addDocument = asyncHandler(async (req, res) => {
   if (!req.file) { const e = new Error('Document file is required'); e.status = 400; throw e; }
-  const uploaded  = await uploadImage(req.file, 'vedantam/student-docs', req);
-  const docEntry  = {
-    category:  req.body.category || 'Other',
-    docType:   req.body.docType  || 'Other',
-    label:     req.body.label    || req.body.docType || 'Document',
-    url:       uploaded.url,
-    publicId:  uploaded.publicId,
-    fileType:  req.file.mimetype?.includes('pdf') ? 'pdf' : 'image'
+  const stored = await savePrivateStudentDocument(req.file);
+  const docEntry = {
+    category: req.body.category || 'Other',
+    docType: req.body.docType || 'Other',
+    label: req.body.label || req.body.docType || 'Document',
+    ...stored,
+    isPrivate: true
   };
-  const doc = await Student.findByIdAndUpdate(
-    req.params.id,
-    { $push: { documents: docEntry } },
-    { new: true }
-  );
-  if (!doc) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  const doc = await Student.findByIdAndUpdate(req.params.id, { $push: { documents: docEntry } }, { new: true });
+  if (!doc) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Student not found'); e.status = 404; throw e;
+  }
   ok(res, { message: 'Document added', data: doc });
 });
 
 /* ── DELETE DOCUMENT ─────────────────────────────────────────────── */
 export const deleteDocument = asyncHandler(async (req, res) => {
-  const doc = await Student.findByIdAndUpdate(
-    req.params.id,
-    { $pull: { documents: { _id: req.params.docId } } },
-    { new: true }
-  );
-  if (!doc) { const e = new Error('Student not found'); e.status = 404; throw e; }
-  ok(res, { message: 'Document removed', data: doc });
+  const student = await Student.findById(req.params.id).select('+documents.storageKey');
+  if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  const target = student.documents.id(req.params.docId);
+  if (!target) { const e = new Error('Document not found'); e.status = 404; throw e; }
+  const storageKey = target.storageKey;
+  target.deleteOne();
+  await student.save();
+  if (storageKey) await deletePrivateStudentDocument(storageKey);
+  ok(res, { message: 'Document removed' });
 });
 
 /* ── REPLACE DOCUMENT ────────────────────────────────────────────── */
 export const replaceDocument = asyncHandler(async (req, res) => {
   if (!req.file) { const e = new Error('Replacement file is required'); e.status = 400; throw e; }
-  const uploaded = await uploadImage(req.file, 'vedantam/student-docs', req);
+  const stored = await savePrivateStudentDocument(req.file);
+  const existing = await Student.findById(req.params.id).select('+documents.storageKey');
+  if (!existing) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Student not found'); e.status = 404; throw e;
+  }
+  const oldDocument = existing.documents.id(req.params.docId);
+  if (!oldDocument) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Document not found'); e.status = 404; throw e;
+  }
+  const oldStorageKey = oldDocument.storageKey;
   const doc = await Student.findOneAndUpdate(
     { _id: req.params.id, 'documents._id': req.params.docId },
-    {
-      $set: {
-        'documents.$.url':      uploaded.url,
-        'documents.$.publicId': uploaded.publicId,
-        'documents.$.fileType': req.file.mimetype?.includes('pdf') ? 'pdf' : 'image',
-        'documents.$.uploadedAt': new Date(),
-        ...(req.body.label    ? { 'documents.$.label':    req.body.label }    : {}),
-        ...(req.body.category ? { 'documents.$.category': req.body.category } : {}),
-        ...(req.body.docType  ? { 'documents.$.docType':  req.body.docType }  : {})
-      }
-    },
+    { $set: {
+      'documents.$.url': null,
+      'documents.$.publicId': null,
+      'documents.$.storageKey': stored.storageKey,
+      'documents.$.mimeType': stored.mimeType,
+      'documents.$.originalName': stored.originalName,
+      'documents.$.isPrivate': true,
+      'documents.$.fileType': stored.fileType,
+      'documents.$.uploadedAt': new Date(),
+      ...(req.body.label ? { 'documents.$.label': req.body.label } : {}),
+      ...(req.body.category ? { 'documents.$.category': req.body.category } : {}),
+      ...(req.body.docType ? { 'documents.$.docType': req.body.docType } : {})
+    } },
     { new: true }
   );
-  if (!doc) { const e = new Error('Student or document not found'); e.status = 404; throw e; }
+  if (!doc) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Student or document not found'); e.status = 404; throw e;
+  }
+  if (oldStorageKey) await deletePrivateStudentDocument(oldStorageKey);
   ok(res, { message: 'Document replaced', data: doc });
+});
+
+/* ── PRIVATE DOCUMENT DOWNLOAD ───────────────────────────────────── */
+export const downloadStudentDocument = asyncHandler(async (req, res) => {
+  const student = await Student.findById(req.params.id)
+    .select('+documents.storageKey +documents.mimeType +documents.originalName');
+  if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  const document = student.documents.id(req.params.docId);
+  if (!document) { const e = new Error('Document not found'); e.status = 404; throw e; }
+  if (!document.isPrivate) { const e = new Error('Legacy document requires migration before private download'); e.status = 409; throw e; }
+  return deliverPrivateStudentDocument(document, res);
 });
 
 /* ── UPLOAD PARENT PHOTO ─────────────────────────────────────────── */

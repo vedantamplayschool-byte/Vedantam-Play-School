@@ -1,0 +1,46 @@
+name: Backend security checks
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - "js/admin.js"
+      - ".github/workflows/backend-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - "js/admin.js"
+      - ".github/workflows/backend-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  syntax:
+    name: Backend and admin syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+
+      - name: Check backend JavaScript syntax
+        working-directory: backend
+        run: npm run lint
+
+      - name: Check admin frontend JavaScript syntax
+        run: node --check js/admin.js

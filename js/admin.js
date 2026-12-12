@@ -1053,6 +1053,18 @@ function buildRow(key, config, item, showEdit, showDelete) {
 const DOC_FIELD_NAMES = ['doc_aadhar', 'doc_birth', 'doc_parent_id', 'doc_address', 'doc_other'];
 const DOC_FIELD_TYPES = { doc_aadhar: 'aadhar', doc_birth: 'birth_cert', doc_parent_id: 'parent_id', doc_address: 'address', doc_other: 'other' };
 
+async function viewStudentDoc(studentId, docId, legacyUrl) {
+  try {
+    if (legacyUrl) { window.open(legacyUrl, '_blank', 'noopener,noreferrer'); return; }
+    const response = await fetch(API + '/students/' + encodeURIComponent(studentId) + '/documents/' + encodeURIComponent(docId) + '/download', { headers: S.token ? { Authorization: 'Bearer ' + S.token } : {}, credentials: 'include' });
+    if (!response.ok) { const payload = await response.json().catch(() => ({})); throw new Error(payload.message || 'Document download failed'); }
+    const blob = await response.blob(); const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url; link.download = 'student-document'; document.body.appendChild(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (error) { toast(error.message, 'error'); }
+}
+window.viewStudentDoc = viewStudentDoc;
+
 function openForm(key, config, id) {
   const host = document.getElementById('formHost');
   const item = id ? (_cache[key] || []).find(x => x._id === id) || {} : {};
@@ -1106,7 +1118,7 @@ function openForm(key, config, id) {
               <div style="font-size:13px;font-weight:600">${esc(d.label||d.docType)}</div>
               <div style="font-size:10px;color:var(--txt-sm);text-transform:uppercase">${esc(d.docType||'')}</div>
             </div>
-            <a href="${esc(d.url)}" target="_blank" class="btn btn-secondary btn-sm" style="font-size:11px">View</a>
+            <button type="button" onclick="viewStudentDoc('${id}','${esc(d._id || "")}','${esc(d.isPrivate ? "" : d.url || "")}')" class="btn btn-secondary btn-sm" style="font-size:11px">View</button>
             ${canAdmin() ? `<button class="btn btn-danger btn-sm" style="font-size:11px" onclick="deleteStudentDoc('${id}','${esc(d._id||'')}')">Delete</button>` : ''}
           </div>`).join('')}
       </div>`;
