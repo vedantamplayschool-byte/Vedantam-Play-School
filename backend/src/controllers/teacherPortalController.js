@@ -56,7 +56,7 @@ export const teacherDashboard = asyncHandler(async (req, res) => {
     Homework.countDocuments({ teacher: teacher._id, dueDate: { $gte: start, $lte: end }, isActive: true }),
     TeacherAttendance.findOne({ teacher: teacher._id, date: { $gte: start, $lte: end } }).lean(),
     studentIds.length ? Student.find({ _id: { $in: studentIds } })
-      .select('studentName admissionNumber program section photoUrl')
+      .select('studentName admissionNumber program section photoUrl phone emergencyContact bloodGroup')
       .sort('-createdAt').limit(5).lean() : Promise.resolve([])
   ]);
 
@@ -79,7 +79,7 @@ export const myStudents = asyncHandler(async (req, res) => {
   const ids = await assignedStudentIds(req.teacher, activeSession);
   const students = ids.length ? await Student.find({ _id: { $in: ids } })
     .sort('rollNumber studentName')
-    .select('studentName program section rollNumber admissionNumber photoUrl')
+    .select('studentName program section rollNumber admissionNumber photoUrl phone emergencyContact bloodGroup')
     .lean() : [];
   ok(res, { data: students });
 });
@@ -145,7 +145,7 @@ export const todayStudentAttendance = asyncHandler(async (req, res) => {
   const activeSession = await AcademicSession.findOne({ isActive: true }).lean();
   const ids = await assignedStudentIds(req.teacher, activeSession);
   const students = ids.length ? await Student.find({ _id: { $in: ids } })
-    .select('studentName admissionNumber program section rollNumber photoUrl')
+    .select('studentName admissionNumber program section rollNumber photoUrl phone emergencyContact bloodGroup')
     .sort('rollNumber studentName').lean() : [];
   const attendance = students.length ? await StudentAttendance.find({
     student: { $in: students.map(student => student._id) },
