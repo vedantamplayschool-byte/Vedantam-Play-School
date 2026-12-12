@@ -3,115 +3,67 @@ import { ok } from '../utils/apiResponse.js';
 import { buildQuery, paginate } from '../utils/apiFeatures.js';
 import { uploadImage } from '../services/uploadService.js';
 
-export const list = (Model, searchFields = [], baseFilter = {}) =>
+export const list = (Model, searchFields = [], baseFilter = {}, projection = null) =>
   asyncHandler(async (req, res) => {
     const filter = {
       ...baseFilter,
       ...buildQuery(req.query, searchFields)
     };
-
-    const { items, pagination } = await paginate(
-      Model,
-      filter,
-      req.query
-    );
-
-    ok(res, {
-      data: items,
-      pagination
-    });
+    const { items, pagination } = await paginate(Model, filter, req.query, undefined, projection);
+    ok(res, { data: items, pagination });
   });
 
-export const getOne = (Model, baseFilter = {}) =>
+export const getOne = (Model, baseFilter = {}, projection = null) =>
   asyncHandler(async (req, res) => {
-    const doc = await Model.findOne({
-      _id: req.params.id,
-      ...baseFilter
-    });
-
+    let query = Model.findOne({ _id: req.params.id, ...baseFilter });
+    if (projection) query = query.select(projection);
+    const doc = await query;
     if (!doc) {
       const e = new Error('Resource not found');
       e.status = 404;
       throw e;
     }
-
     ok(res, { data: doc });
   });
 
 export const create = Model =>
   asyncHandler(async (req, res) => {
     const payload = { ...req.body };
-
     if (req.file) {
-      const uploaded = await uploadImage(
-        req.file,
-        `vedantam/${Model.modelName.toLowerCase()}`,
-        req
-      );
-
+      const uploaded = await uploadImage(req.file, `vedantam/${Model.modelName.toLowerCase()}`, req);
       payload.imageUrl = uploaded.url;
       payload.photoUrl = uploaded.url;
       payload.publicId = uploaded.publicId;
     }
-
     const doc = await Model.create(payload);
-
-    ok(res, {
-      status: 201,
-      message: 'Created successfully',
-      data: doc
-    });
+    ok(res, { status: 201, message: 'Created successfully', data: doc });
   });
 
 export const update = Model =>
   asyncHandler(async (req, res) => {
     const payload = { ...req.body };
-
     if (req.file) {
-      const uploaded = await uploadImage(
-        req.file,
-        `vedantam/${Model.modelName.toLowerCase()}`,
-        req
-      );
-
+      const uploaded = await uploadImage(req.file, `vedantam/${Model.modelName.toLowerCase()}`, req);
       payload.imageUrl = uploaded.url;
       payload.photoUrl = uploaded.url;
       payload.publicId = uploaded.publicId;
     }
-
-    const doc = await Model.findByIdAndUpdate(
-      req.params.id,
-      payload,
-      {
-        new: true,
-        runValidators: true
-      }
-    );
-
+    const doc = await Model.findByIdAndUpdate(req.params.id, payload, { new: true, runValidators: true });
     if (!doc) {
       const e = new Error('Resource not found');
       e.status = 404;
       throw e;
     }
-
-    ok(res, {
-      message: 'Updated successfully',
-      data: doc
-    });
+    ok(res, { message: 'Updated successfully', data: doc });
   });
 
 export const remove = Model =>
   asyncHandler(async (req, res) => {
     const doc = await Model.findByIdAndDelete(req.params.id);
-
     if (!doc) {
       const e = new Error('Resource not found');
       e.status = 404;
       throw e;
     }
-
-    ok(res, {
-      message: 'Deleted successfully',
-      data: doc
-    });
+    ok(res, { message: 'Deleted successfully', data: doc });
   });
