@@ -1,93 +1,56 @@
 import fs from 'fs/promises';
 import path from 'path';
-import crypto from 'crypto';
+import { randomUUID } from 'crypto';
 import { fileURLToPath } from 'url';
 import cloudinary from '../config/cloudinary.js';
 import { env } from '../config/env.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const privateRoot = path.resolve(__dirname, '..', '..', 'private-uploads', 'student-documents');
-const allowed = {
-  'application/pdf': { extension: '.pdf', resourceType: 'raw', signature: buffer => buffer.subarray(0, 5).toString() === '%PDF-' },
-  'image/jpeg': { extension: '.jpg', resourceType: 'image', signature: buffer => buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff },
-  'image/png': { extension: '.png', resourceType: 'image', signature: buffer => buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) },
-  'image/gif': { extension: '.gif', resourceType: 'image', signature: buffer => ['GIF87a', 'GIF89a'].includes(buffer.subarray(0, 6).toString()) },
-  'image/webp': { extension: '.webp', resourceType: 'image', signature: buffer => buffer.subarray(0, 4).toString() === 'RIFF' && buffer.subarray(8, 12).toString() === 'WEBP' }
+const here = path.dirname(fileURLToPath(import.meta.url));
+const privateDir = path.resolve(here, '..', '..', 'private-uploads');
+const signatures = [
+  { mime: 'application/pdf', test: b => b.length >= 5 && b.subarray(0,5).toString('ascii') === '%PDF-' },
+  { mime: 'image/jpeg', test: b => b.length >= 3 && b[0] === 255 && b[1] === 216 && b[2] === 255 },
+  { mime: 'image/png', test: b => b.length >= 8 && b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) },
+  { mime: 'image/gif', test: b => b.length >= 6 && ['GIF87a','GIF89a'].includes(b.subarray(0,6).toString('ascii')) },
+  { mime: 'image/webp', test: b => b.length >= 12 && b.subarray(0,4).toString('ascii') === 'RIFF' && b.subarray(8,12).toString('ascii') === 'WEBP' }
+];
+const verify = file => {
+  if (!file?.buffer?.length) throw Object.assign(new Error('Document file is empty'), { status: 400 });
+  const sig = signatures.find(x => x.test(file.buffer));
+  if (!sig || sig.mime !== file.mimetype) throw Object.assign(new Error('File content does not match an allowed PDF or image type'), { status: 400 });
+  return sig.mime;
 };
-
-const httpError = (message, status) => Object.assign(new Error(message), { status });
-
-export const storePrivateStudentDocument = async file => {
-  if (!file?.buffer?.length) throw httpError('Document file is required', 400);
-  const format = allowed[file.mimetype];
-  if (!format || !format.signature(file.buffer)) {
-    throw httpError('File content does not match an allowed PDF or image type', 400);
-  }
-
-  const storageKey = `${crypto.randomUUID()}${format.extension}`;
+export const savePrivateStudentDocument = async file => {
+  const mimeType = verify(file);
+  const ext = mimeType === 'application/pdf' ? 'pdf' : mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : mimeType === 'image/gif' ? 'gif' : 'webp';
+  const id = randomUUID();
+  const originalName = path.basename(file.originalname || `document.${ext}`).replace(/[^a-z0-9._-]/gi, '-').slice(0,120);
   if (env.cloudinary.cloudName) {
-    const publicId = `vedantam/private-student-documents/${crypto.randomUUID()}`;
-    const result = await new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream({
-        folder: 'vedant/private-student-documents',
-        public_id: publicId.split('/').pop(),
-        resource_type: format.resourceType,
-        type: 'authenticated',
-        access_mode: 'authenticated',
-        overwrite: false
-      }, (error, uploaded) => error ? reject(error) : resolve(uploaded));
+    const resourceType = ext === 'pdf' ? 'raw' : 'image';
+    const result = await new Promise((resolve,reject) => {
+      const stream = cloudinary.uploader.upload_stream({ folder:'vedantam/private-student-docs', public_id:id, resource_type:resourceType, type:'authenticated', access_mode:'authenticated', overwrite:false }, (err,data) => err ? reject(err) : resolve(data));
       stream.end(file.buffer);
     });
-    return {
-      storageProvider: 'cloudinary',
-      storageKey: null,
-      publicId: result.public_id,
-      resourceType: format.resourceType,
-      format: format.extension.slice(1),
-      fileType: format.resourceType === 'raw' ? 'pdf' : 'image'
-    };
+    return { storageKey:`cloudinary:${resourceType}:${result.public_id}:${ext}`, mimeType, originalName, fileType:ext === 'pdf' ? 'pdf' : 'image' };
   }
-
-  if (env.nodeEnv === 'production') {
-    throw httpError('Private document storage is not configured. Configure authenticated Cloudinary storage before uploading student documents.', 503);
-  }
-
-  await fs.mkdir(privateRoot, { recursive: true, mode: 0o700 });
-  const destination = path.join(privateRoot, storageKey);
-  await fs.writeFile(destination, file.buffer, { flag: 'wx', mode: 0o600 });
-  return {
-    storageProvider: 'local',
-    storageKey,
-    publicId: null,
-    resourceType: format.resourceType,
-    format: format.extension.slice(1),
-    fileType: format.resourceType === 'raw' ? 'pdf' : 'image'
-  };
+  await fs.mkdir(privateDir,{recursive:true,mode:0o700});
+  await fs.writeFile(path.join(privateDir,`${id}.${ext}`),file.buffer,{flag:'wx',mode:0o600});
+  return { storageKey:`local:${id}.${ext}`, mimeType, originalName, fileType:ext === 'pdf' ? 'pdf' : 'image' };
 };
-
-export const getPrivateStudentDocumentDelivery = doc => {
-  if (doc.storageProvider === 'cloudinary') {
-    if (!doc.publicId || !doc.resourceType || !doc.format) {
-      throw httpError('Private document storage metadata is incomplete', 500);
-    }
-    const url = cloudinary.utils.private_download_url(doc.publicId, doc.format, {
-      resource_type: doc.resourceType,
-      type: 'authenticated',
-      expires_at: Math.floor(Date.now() / 1000) + 60
-    });
-    return { type: 'redirect', url };
+export const deliverPrivateStudentDocument = async (document,res) => {
+  if (!document?.storageKey) throw Object.assign(new Error('Legacy public document requires migration before private download.'),{status:409});
+  const key = document.storageKey;
+  if (key.startsWith('local:')) {
+    const filename = key.slice(6);
+    if (!/^[a-f0-9-]{36}\.(pdf|jpg|png|gif|webp)$/i.test(filename)) throw Object.assign(new Error('Invalid private document reference'),{status:400});
+    const bytes = await fs.readFile(path.join(privateDir,filename));
+    res.set({ 'Content-Type':document.mimeType || 'application/octet-stream', 'Content-Length':String(bytes.length), 'Content-Disposition':`attachment; filename="${(document.originalName || 'student-document').replace(/["\\\\\r\n]/g,'-')}"`, 'Cache-Control':'private, no-store', 'X-Content-Type-Options':'nosniff' });
+    return res.status(200).send(bytes);
   }
-
-  if (doc.storageProvider === 'local') {
-    if (!doc.storageKey || path.basename(doc.storageKey) !== doc.storageKey) {
-      throw httpError('Private document storage key is invalid', 500);
-    }
-    const filePath = path.resolve(privateRoot, doc.storageKey);
-    if (!filePath.startsWith(privateRoot + path.sep)) {
-      throw httpError('Invalid private document path', 400);
-    }
-    return { type: 'file', filePath };
-  }
-
-  throw httpError('This is a legacy document and has not yet been migrated to private storage', 410);
+  const match = key.match(/^cloudinary:(image|raw):([a-zA-Z0-9_/-]+):(pdf|jpg|png|gif|webp)$/);
+  if (!match) throw Object.assign(new Error('Invalid private document reference'),{status:400});
+  const [,resourceType,publicId,format] = match;
+  const url = cloudinary.utils.private_download_url(publicId,format,{resource_type:resourceType,type:'authenticated',attachment:true,expires_at:Math.floor(Date.now()/1000)+60});
+  res.set({ 'Cache-Control':'private, no-store', 'Referrer-Policy':'no-referrer' });
+  return res.redirect(302,url);
 };
