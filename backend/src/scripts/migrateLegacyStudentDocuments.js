@@ -15,7 +15,7 @@ import { fileURLToPath } from 'url';
 import mongoose from 'mongoose';
 import Student from '../models/Student.js';
 import { env, validateEnv } from '../config/env.js';
-import { savePrivateStudentDocument } from '../services/privateStudentDocumentService.js';
+import { savePrivateStudentDocument, verifyPrivateStudentDocument } from '../services/privateStudentDocumentService.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const uploadsDir = path.resolve(__dirname, '..', '..', 'uploads');
@@ -39,6 +39,8 @@ async function readLegacyDocument(document) {
     const filename = path.basename(url.pathname);
     if (!filename || filename !== path.basename(url.pathname)) throw new Error('Unsafe local upload path');
     const filepath = path.join(uploadsDir, filename);
+    const stat = await fs.stat(filepath);
+    if (stat.size > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
     const buffer = await fs.readFile(filepath);
     return { buffer, mimetype: mimeFrom(document.fileType, url.href), originalname: document.label || filename };
   }
@@ -46,9 +48,12 @@ async function readLegacyDocument(document) {
     throw new Error('Only local /uploads and HTTPS Cloudinary legacy URLs are supported');
   }
   if (!url.pathname.includes('/upload/')) throw new Error('Unsupported Cloudinary asset URL');
-  const response = await fetch(url.href, { redirect: 'error' });
+  const response = await fetch(url.href, { redirect: 'error', signal: AbortSignal.timeout(20000) });
   if (!response.ok) throw new Error(`Legacy Cloudinary asset returned HTTP ${response.status}`);
+  const declaredLength = Number(response.headers.get('content-length') || 0);
+  if (declaredLength > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
   const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
   const mimetype = response.headers.get('content-type')?.split(';')[0] || mimeFrom(document.fileType, url.href);
   return { buffer, mimetype, originalname: document.label || path.basename(url.pathname) };
 }
@@ -70,7 +75,7 @@ async function main() {
         examined++;
         try {
           const file = await readLegacyDocument(document);
-          // Verify signatures and Cloudinary upload in the service itself.
+          verifyPrivateStudentDocument(file);
           if (isDryRun) {
             eligible++;
             console.log(`DRY-RUN eligible student=${student._id} document=${document._id} bytes=${file.buffer.length}`);
