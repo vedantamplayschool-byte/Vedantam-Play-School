@@ -24,7 +24,8 @@ r.post('/:id/archive', authorize('super_admin', 'admin', 'principal'), idParam, 
 r.post('/:id/restore', authorize('super_admin', 'admin', 'principal'), idParam, validate, restoreStudent);
 
 r.post('/:id/documents', upload.single('document'), addDocument);
-r.get('/:id/documents/:docId/download', downloadStudentDocument);\nr.delete('/:id/documents/:docId', authorize('super_admin', 'admin', 'principal'), deleteDocument);
+r.get('/:id/documents/:docId/download', downloadStudentDocument);
+r.delete('/:id/documents/:docId', authorize('super_admin', 'admin', 'principal'), deleteDocument);
 r.put('/:id/documents/:docId', upload.single('document'), replaceDocument);
 
 r.post('/:id/parent-photo/:parentType', upload.single('photo'), uploadParentPhoto);
