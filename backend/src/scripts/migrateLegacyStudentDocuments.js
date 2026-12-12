@@ -52,8 +52,17 @@ async function readLegacyDocument(document) {
   if (!response.ok) throw new Error(`Legacy Cloudinary asset returned HTTP ${response.status}`);
   const declaredLength = Number(response.headers.get('content-length') || 0);
   if (declaredLength > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > env.maxFileSizeMb * 1024 * 1024) throw new Error('Legacy file exceeds configured upload size limit');
+  const chunks = [];
+  let totalBytes = 0;
+  for await (const chunk of response.body) {
+    totalBytes += chunk.length;
+    if (totalBytes > env.maxFileSizeMb * 1024 * 1024) {
+      await response.body.cancel().catch(() => {});
+      throw new Error('Legacy file exceeds configured upload size limit');
+    }
+    chunks.push(chunk);
+  }
+  const buffer = Buffer.concat(chunks, totalBytes);
   const mimetype = mimeFrom(document.fileType, url.href);
   return { buffer, mimetype, originalname: document.label || path.basename(url.pathname) };
 }
