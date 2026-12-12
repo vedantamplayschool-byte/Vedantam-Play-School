@@ -145,7 +145,10 @@ export const addDocument = asyncHandler(async (req, res) => {
     isPrivate: true
   };
   const doc = await Student.findByIdAndUpdate(req.params.id, { $push: { documents: docEntry } }, { new: true });
-  if (!doc) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  if (!doc) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Student not found'); e.status = 404; throw e;
+  }
   ok(res, { message: 'Document added', data: doc });
 });
 
