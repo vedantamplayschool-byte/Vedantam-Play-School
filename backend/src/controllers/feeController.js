@@ -81,11 +81,61 @@ export const getFeePayment = asyncHandler(async (req, res) => {
   ok(res, { data: doc });
 });
 
+const normalizeFeeType = value => {
+  if (!value) return value;
+  return String(value).trim().replace(/\\s+Fee$/i, '');
+};
+
+const normalizePaymentMode = value => {
+  if (!value) return value;
+  return value === 'Bank Transfer' ? 'Online' : value;
+};
+
+const normalizeMonthYear = (monthValue, yearValue, paymentDate) => {
+  if (!monthValue) return { month: undefined, year: yearValue };
+  const match = String(monthValue).trim().match(/^([A-Za-z]+)(?:\\s+(\\d{4}))?$/);
+  if (!match) {
+    const e = new Error('Month must be a month name, optionally followed by a year');
+    e.status = 400;
+    throw e;
+  }
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const month = months.find(item => item.toLowerCase() === match[1].toLowerCase());
+  if (!month) {
+    const e = new Error('Invalid fee month');
+    e.status = 400;
+    throw e;
+  }
+  const year = yearValue || (match[2] ? Number(match[2]) : (paymentDate ? new Date(paymentDate).getFullYear() : new Date().getFullYear()));
+  return { month, year };
+};
+
 export const createFeePayment = asyncHandler(async (req, res) => {
-  const allowed = ['student', 'session', 'feeStructure', 'feeType', 'month', 'year',
-    'baseAmount', 'discount', 'discountReason', 'scholarship', 'lateFee',
-    'amountPaid', 'paymentDate', 'paymentMode', 'chequeNumber', 'transactionId', 'notes'];
-  const payload = Object.fromEntries(allowed.filter(key => req.body[key] !== undefined).map(key => [key, req.body[key]]));
+  const body = req.body || {};
+  const paymentDate = body.paymentDate || new Date();
+  const monthYear = normalizeMonthYear(body.month, body.year, paymentDate);
+  const payload = {
+    student: body.student || body.studentId,
+    session: body.session,
+    feeStructure: body.feeStructure,
+    feeType: normalizeFeeType(body.feeType),
+    month: monthYear.month,
+    year: monthYear.year,
+    baseAmount: body.baseAmount !== undefined ? body.baseAmount : body.amountDue,
+    discount: body.discount,
+    discountReason: body.discountReason,
+    scholarship: body.scholarship,
+    lateFee: body.lateFee,
+    amountPaid: body.amountPaid,
+    paymentDate,
+    paymentMode: normalizePaymentMode(body.paymentMode),
+    chequeNumber: body.chequeNumber,
+    transactionId: body.transactionId,
+    notes: body.notes !== undefined ? body.notes : body.remarks
+  };
+  for (const key of Object.keys(payload)) {
+    if (payload[key] === undefined || payload[key] === '') delete payload[key];
+  }
 
   if (!payload.student) { const e = new Error('Student is required'); e.status = 400; throw e; }
   const numericFields = ['baseAmount', 'discount', 'scholarship', 'lateFee', 'amountPaid'];
@@ -97,7 +147,12 @@ export const createFeePayment = asyncHandler(async (req, res) => {
     }
   }
   if (payload.baseAmount === undefined) {
-    const e = new Error('Base amount is required');
+    const e = new Error('Amount due is required');
+    e.status = 400;
+    throw e;
+  }
+  if (!payload.feeType) {
+    const e = new Error('Fee type is required');
     e.status = 400;
     throw e;
   }
@@ -108,6 +163,7 @@ export const createFeePayment = asyncHandler(async (req, res) => {
     e.status = 400;
     throw e;
   }
+
   const student = await Student.findById(payload.student, 'parent');
   if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
   if (!payload.parent && student.parent) payload.parent = student.parent;
@@ -125,20 +181,44 @@ export const createFeePayment = asyncHandler(async (req, res) => {
 });
 
 export const updateFeePayment = asyncHandler(async (req, res) => {
-  // Receipt identity, student, session and calculated totals are immutable here.
-  // A payment adjustment can change only payment transaction details.
-  const editable = ['amountPaid', 'paymentDate', 'paymentMode', 'chequeNumber', 'transactionId', 'notes'];
+  const body = req.body || {};
   const doc = await FeePayment.findById(req.params.id);
   if (!doc) { const e = new Error('Fee payment not found'); e.status = 404; throw e; }
 
-  for (const key of editable) {
-    if (req.body[key] !== undefined) doc[key] = req.body[key];
+  const editable = {
+    baseAmount: body.baseAmount !== undefined ? body.baseAmount : body.amountDue,
+    discount: body.discount,
+    discountReason: body.discountReason,
+    scholarship: body.scholarship,
+    lateFee: body.lateFee,
+    amountPaid: body.amountPaid,
+    paymentDate: body.paymentDate,
+    paymentMode: normalizePaymentMode(body.paymentMode),
+    chequeNumber: body.chequeNumber,
+    transactionId: body.transactionId,
+    notes: body.notes !== undefined ? body.notes : body.remarks,
+    feeType: body.feeType !== undefined ? normalizeFeeType(body.feeType) : undefined
+  };
+  for (const [key, value] of Object.entries(editable)) {
+    if (value !== undefined && value !== '') doc[key] = value;
   }
-  if (!Number.isFinite(Number(doc.amountPaid)) || doc.amountPaid < 0 || doc.amountPaid > doc.totalAmount) {
-    const e = new Error('Amount paid must be between 0 and the total fee amount');
+
+  const numericFields = ['baseAmount', 'discount', 'scholarship', 'lateFee', 'amountPaid'];
+  for (const key of numericFields) {
+    if (!Number.isFinite(Number(doc[key])) || Number(doc[key]) < 0) {
+      const e = new Error(`${key} must be a valid non-negative amount`);
+      e.status = 400;
+      throw e;
+    }
+  }
+  const recalculatedTotal = Number(doc.baseAmount) - Number(doc.discount || 0)
+    - Number(doc.scholarship || 0) + Number(doc.lateFee || 0);
+  if (recalculatedTotal < 0 || Number(doc.amountPaid) > recalculatedTotal) {
+    const e = new Error('Discounts cannot exceed the fee and amount paid cannot exceed the total');
     e.status = 400;
     throw e;
   }
+
   await doc.save();
   ok(res, { message: 'Fee payment updated', data: doc });
 });
