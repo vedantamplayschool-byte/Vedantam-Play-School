@@ -38,6 +38,19 @@ export const savePrivateStudentDocument = async file => {
   await fs.writeFile(path.join(privateDir,`${id}.${ext}`),file.buffer,{flag:'wx',mode:0o600});
   return { storageKey:`local:${id}.${ext}`, mimeType, originalName, fileType:ext === 'pdf' ? 'pdf' : 'image' };
 };
+export const deletePrivateStudentDocument = async storageKey => {
+  if (!storageKey) return;
+  if (storageKey.startsWith('local:')) {
+    const filename = storageKey.slice(6);
+    if (!/^[a-f0-9-]{36}\\.(pdf|jpg|png|gif|webp)$/i.test(filename)) throw new Error('Invalid private document reference');
+    await fs.unlink(path.join(privateDir, filename)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    return;
+  }
+  const match = storageKey.match(/^cloudinary:(image|raw):([a-zA-Z0-9_/-]+):(pdf|jpg|png|gif|webp)$/);
+  if (!match) throw new Error('Invalid private document reference');
+  const [, resourceType, publicId] = match;
+  await cloudinary.uploader.destroy(publicId, { resource_type: resourceType, type: 'authenticated', invalidate: true });
+};
 export const deliverPrivateStudentDocument = async (document,res) => {
   if (!document?.storageKey) throw Object.assign(new Error('Legacy public document requires migration before private download.'),{status:409});
   const key = document.storageKey;
