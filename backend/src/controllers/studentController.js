@@ -156,7 +156,7 @@ export const addDocument = asyncHandler(async (req, res) => {
 
 
 export const downloadStudentDocument = asyncHandler(async (req, res) => {
-  const student = await Student.findById(req.params.id).select('+documents.storageKey');
+  const student = await Student.findById(req.params.id).select('+documents.storageKey +documents.mimeType +documents.originalName');
   if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
   const document = student.documents.id(req.params.docId);
   if (!document) { const e = new Error('Document not found'); e.status = 404; throw e; }
