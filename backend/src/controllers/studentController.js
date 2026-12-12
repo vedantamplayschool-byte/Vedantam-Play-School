@@ -6,7 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { ok }           from '../utils/apiResponse.js';
 import { buildQuery, paginate } from '../utils/apiFeatures.js';
 import { uploadImage }  from '../services/uploadService.js';
-import { savePrivateStudentDocument, deliverPrivateStudentDocument } from '../services/privateStudentDocumentService.js';
+import { savePrivateStudentDocument, deliverPrivateStudentDocument, deletePrivateStudentDocument } from '../services/privateStudentDocumentService.js';
 
 /* ── Admission-number generator: VPS/2024/00001 ─────────────────── */
 async function generateAdmissionNumber() {
@@ -151,19 +151,32 @@ export const addDocument = asyncHandler(async (req, res) => {
 
 /* ── DELETE DOCUMENT ─────────────────────────────────────────────── */
 export const deleteDocument = asyncHandler(async (req, res) => {
-  const doc = await Student.findByIdAndUpdate(
-    req.params.id,
-    { $pull: { documents: { _id: req.params.docId } } },
-    { new: true }
-  );
-  if (!doc) { const e = new Error('Student not found'); e.status = 404; throw e; }
-  ok(res, { message: 'Document removed', data: doc });
+  const student = await Student.findById(req.params.id).select('+documents.storageKey');
+  if (!student) { const e = new Error('Student not found'); e.status = 404; throw e; }
+  const target = student.documents.id(req.params.docId);
+  if (!target) { const e = new Error('Document not found'); e.status = 404; throw e; }
+  const storageKey = target.storageKey;
+  target.deleteOne();
+  await student.save();
+  if (storageKey) await deletePrivateStudentDocument(storageKey);
+  ok(res, { message: 'Document removed' });
 });
 
 /* ── REPLACE DOCUMENT ────────────────────────────────────────────── */
 export const replaceDocument = asyncHandler(async (req, res) => {
   if (!req.file) { const e = new Error('Replacement file is required'); e.status = 400; throw e; }
   const stored = await savePrivateStudentDocument(req.file);
+  const existing = await Student.findById(req.params.id).select('+documents.storageKey');
+  if (!existing) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Student not found'); e.status = 404; throw e;
+  }
+  const oldDocument = existing.documents.id(req.params.docId);
+  if (!oldDocument) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Document not found'); e.status = 404; throw e;
+  }
+  const oldStorageKey = oldDocument.storageKey;
   const doc = await Student.findOneAndUpdate(
     { _id: req.params.id, 'documents._id': req.params.docId },
     { $set: {
@@ -181,7 +194,11 @@ export const replaceDocument = asyncHandler(async (req, res) => {
     } },
     { new: true }
   );
-  if (!doc) { const e = new Error('Student or document not found'); e.status = 404; throw e; }
+  if (!doc) {
+    await deletePrivateStudentDocument(stored.storageKey);
+    const e = new Error('Student or document not found'); e.status = 404; throw e;
+  }
+  if (oldStorageKey) await deletePrivateStudentDocument(oldStorageKey);
   ok(res, { message: 'Document replaced', data: doc });
 });
 
