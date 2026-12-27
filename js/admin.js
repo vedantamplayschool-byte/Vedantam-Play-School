@@ -625,7 +625,7 @@ const RESOURCES = {
       { name: '_s2',           label: 'Personal Details',                 type: 'separator', icon: 'badge',             wide: true },
       { name: 'bloodGroup',    label: 'Blood Group',                      type: 'select',   options: BLOOD_GROUPS },
       { name: 'religion',      label: 'Religion',                         type: 'text' },
-      { name: 'category',      label: 'Caste / Category',                 type: 'select',   options: ['General', 'OBC', 'SC', 'ST', 'Minority', 'Other'] },
+      { name: 'category',      label: 'Caste / Category',                 type: 'select',   options: ['General', 'OBC', 'SC', 'ST', 'Minority'] },
       { name: 'nationality',   label: 'Nationality',                      type: 'text' },
       { name: 'motherTongue',  label: 'Mother Tongue',                    type: 'text' },
       { name: 'previousSchool',label: 'Previous School',                  type: 'text',     wide: true },
@@ -1139,6 +1139,11 @@ function openForm(key, config, id) {
     btn.disabled = true; txt.style.display = 'none'; spin.style.display = '';
     try {
       const fd = new FormData(e.target);
+      // Optional Mongoose enum fields must be omitted when the form leaves them blank.
+      // Sending "" causes enum validation to reject an otherwise valid student update.
+      for (const name of ['bloodGroup', 'gender', 'category']) {
+        if (fd.get(name) === '') fd.delete(name);
+      }
       for (const [k, v] of [...fd.entries()]) {
         if (v instanceof File && !v.name) fd.delete(k);
       }
