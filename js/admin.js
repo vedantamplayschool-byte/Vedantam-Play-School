@@ -660,11 +660,13 @@ const RESOURCES = {
       { name: 'photo',         label: 'Upload Photo',                     type: 'file',     wide: true },
       /* ── Important Documents ── */
       { name: '_s11',          label: 'Important Documents  (PDF or Image — saved to student file)', type: 'separator', icon: 'folder_special', wide: true },
-      { name: 'doc_aadhar',    label: 'Student Aadhar Card',              type: 'docfile', docType: 'aadhar',     wide: true },
-      { name: 'doc_birth',     label: 'Birth Certificate',                type: 'docfile', docType: 'birth_cert', wide: true },
-      { name: 'doc_parent_id', label: 'Parent Aadhar / ID Proof',         type: 'docfile', docType: 'parent_id',  wide: true },
-      { name: 'doc_address',   label: 'Address Proof',                    type: 'docfile', docType: 'address',    wide: true },
-      { name: 'doc_other',     label: 'Any Other Important Document',     type: 'docfile', docType: 'other',      wide: true },
+      { name: 'doc_aadhar',        label: 'Student Aadhaar Card',       type: 'docfile', docType: 'Student Aadhaar',   category: 'Identity', wide: true },
+      { name: 'doc_birth',         label: 'Birth Certificate',            type: 'docfile', docType: 'Birth Certificate', category: 'Identity', wide: true },
+      { name: 'doc_father_aadhar', label: 'Father Aadhaar Card',          type: 'docfile', docType: 'Father Aadhaar',    category: 'Identity', wide: true },
+      { name: 'doc_mother_aadhar', label: 'Mother Aadhaar Card',          type: 'docfile', docType: 'Mother Aadhaar',    category: 'Identity', wide: true },
+      { name: 'doc_samagra',       label: 'Samagra ID',                   type: 'docfile', docType: 'Samagra ID',        category: 'Identity', wide: true },
+      { name: 'doc_address',       label: 'Address Proof',                type: 'docfile', docType: 'Other',             category: 'Other',    wide: true },
+      { name: 'doc_other',         label: 'Any Other Important Document', type: 'docfile', docType: 'Other',             category: 'Other',    wide: true },
       /* ── Notes ── */
       { name: '_s12',          label: 'Internal Notes',                   type: 'separator', icon: 'notes',             wide: true },
       { name: 'notes',         label: 'Notes',                            type: 'textarea', wide: true }
@@ -1050,8 +1052,16 @@ function buildRow(key, config, item, showEdit, showDelete) {
 }
 
 // ── 13. FORM ───────────────────────────────────────────────────────
-const DOC_FIELD_NAMES = ['doc_aadhar', 'doc_birth', 'doc_parent_id', 'doc_address', 'doc_other'];
-const DOC_FIELD_TYPES = { doc_aadhar: 'aadhar', doc_birth: 'birth_cert', doc_parent_id: 'parent_id', doc_address: 'address', doc_other: 'other' };
+const DOC_FIELD_NAMES = ['doc_aadhar', 'doc_birth', 'doc_father_aadhar', 'doc_mother_aadhar', 'doc_samagra', 'doc_address', 'doc_other'];
+const DOC_FIELD_TYPES = {
+  doc_aadhar: { docType: 'Student Aadhaar', category: 'Identity' },
+  doc_birth: { docType: 'Birth Certificate', category: 'Identity' },
+  doc_father_aadhar: { docType: 'Father Aadhaar', category: 'Identity' },
+  doc_mother_aadhar: { docType: 'Mother Aadhaar', category: 'Identity' },
+  doc_samagra: { docType: 'Samagra ID', category: 'Identity' },
+  doc_address: { docType: 'Other', category: 'Other' },
+  doc_other: { docType: 'Other', category: 'Other' }
+};
 
 function openForm(key, config, id) {
   const host = document.getElementById('formHost');
@@ -1149,17 +1159,28 @@ function openForm(key, config, id) {
       if (key === 'students' && Object.keys(docFiles).length) {
         const studentId = id || result?.data?._id || result?.data?.student?._id;
         if (studentId) {
-          let docOk = 0, docFail = 0;
+          let docOk = 0;
+          const docErrors = [];
           for (const [n, file] of Object.entries(docFiles)) {
             const df = new FormData();
+            const meta = DOC_FIELD_TYPES[n];
             df.append('document', file);
-            df.append('docType',  DOC_FIELD_TYPES[n]);
-            df.append('label',    file.name);
-            await api(`/students/${studentId}/documents`, { method: 'POST', body: df })
-              .then(() => docOk++).catch(() => docFail++);
+            df.append('docType', meta.docType);
+            df.append('category', meta.category);
+            df.append('label', file.name);
+            try {
+              await api(`/students/${studentId}/documents`, { method: 'POST', body: df });
+              docOk++;
+            } catch (uploadError) {
+              docErrors.push(`${meta.docType}: ${uploadError.message}`);
+            }
           }
-          if (docFail) toast(`${docOk} doc(s) uploaded, ${docFail} failed`, 'warning');
-          else if (docOk) toast(`Student saved + ${docOk} document(s) uploaded!`, 'success');
+          if (docErrors.length) {
+            toast(`${docOk} uploaded, ${docErrors.length} failed. See details below.`, 'warning');
+            msg.innerHTML = `<div class="alert alert-warning"><strong>Document upload result:</strong><br>${docErrors.map(esc).join('<br>')}</div>`;
+          } else if (docOk) {
+            toast(`Student saved + ${docOk} document(s) uploaded!`, 'success');
+          }
         }
       }
 
