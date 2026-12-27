@@ -1176,8 +1176,7 @@ function openForm(key, config, id) {
             }
           }
           if (docErrors.length) {
-            toast(`${docOk} uploaded, ${docErrors.length} failed. See details below.`, 'warning');
-            msg.innerHTML = `<div class="alert alert-warning"><strong>Document upload result:</strong><br>${docErrors.map(esc).join('<br>')}</div>`;
+            toast(`${docOk} uploaded; ${docErrors.length} failed. ${docErrors[0]}`, 'warning');
           } else if (docOk) {
             toast(`Student saved + ${docOk} document(s) uploaded!`, 'success');
           }
