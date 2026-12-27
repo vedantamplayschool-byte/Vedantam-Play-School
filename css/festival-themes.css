@@ -1,0 +1,16 @@
+/* Festival theme presentation layer. Keeps existing school layout intact. */
+:root { --festival-accent:#ff8a00; --festival-soft:#fff7ed; }
+body.festival-mode { --primary:var(--festival-accent); }
+.festival-announcement{position:relative;z-index:20;display:flex;align-items:center;justify-content:center;gap:12px;padding:11px 48px 11px 16px;background:var(--festival-soft);border-bottom:1px solid color-mix(in srgb,var(--festival-accent) 25%,transparent);color:#263238;text-align:center;font-size:clamp(12px,1.5vw,15px);font-weight:600}
+.festival-announcement strong{color:var(--festival-accent)}
+.festival-mark{font-size:22px}
+.festival-close{position:absolute;right:14px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:inherit;font-size:24px;cursor:pointer}
+body.festival-mode .navbar{border-bottom:2px solid color-mix(in srgb,var(--festival-accent) 30%,transparent)}
+body.festival-mode .hero{background:linear-gradient(135deg,var(--festival-soft),#fff 70%)}
+body.festival-mode .eyebrow,body.festival-mode .section-head .eyebrow{color:var(--festival-accent)}
+body.festival-mode .btn.primary,body.festival-mode .nav-cta,body.festival-mode .floating-cta{background:var(--festival-accent);border-color:var(--festival-accent)}
+body.festival-mode .program-card:hover,body.festival-mode .facility:hover,body.festival-mode .dynamic-card:hover{border-color:var(--festival-accent)}
+.festival-sparkle{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden}
+.festival-sparkle span{position:absolute;left:var(--x);top:-30px;font-size:var(--size);opacity:.22;animation:festival-float var(--duration) linear var(--delay) infinite}
+@keyframes festival-float{to{transform:translate3d(var(--drift),110vh,0) rotate(220deg)}}
+@media(prefers-reduced-motion:reduce){.festival-sparkle{display:none}}
