@@ -51,8 +51,12 @@ async function api(path, opts = {}) {
   const res  = await fetch(API + path, { ...opts, headers, credentials: 'include' });
   const json = await res.json().catch(() => ({ success: false, message: 'Unexpected server response' }));
   if (!res.ok || json.success === false) {
-    const err = new Error(json.message || `Request failed (${res.status})`);
+    const detail = Array.isArray(json.errors)
+      ? json.errors.map(item => [item.field, item.message].filter(Boolean).join(': ')).join('; ')
+      : '';
+    const err = new Error([json.message || `Request failed (${res.status})`, detail].filter(Boolean).join(' — '));
     err.status = res.status;
+    err.details = json.errors || null;
     throw err;
   }
   return json;
