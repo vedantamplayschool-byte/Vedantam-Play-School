@@ -1665,6 +1665,7 @@ async function renderFeePayments(el) {
     const btn = e.target.closest('[data-pay-action]');
     if (!btn) return;
     const { payAction, id } = btn.dataset;
+    if (payAction === 'receipt') openFeeReceipt(id);
     if (payAction === 'edit')   openPaymentForm(id, data.find(x => x._id === id));
     if (payAction === 'delete' && canAdmin()) {
       if (!confirm('Delete this payment record? This cannot be undone.')) return;
@@ -1700,6 +1701,9 @@ function buildPaymentsTable(items) {
       <td>${fmtDate(p.paymentDate)}</td>
       <td>${esc(p.paymentMode || '—')}</td>
       <td class="td-actions">
+        <button class="btn btn-secondary btn-sm" data-pay-action="receipt" data-id="${p._id}" title="View / Print receipt">
+          <span class="material-icons-round" style="font-size:14px">receipt_long</span>
+        </button>
         ${canEdit() ? `<button class="btn btn-secondary btn-sm" data-pay-action="edit" data-id="${p._id}">
           <span class="material-icons-round" style="font-size:14px">edit</span>
         </button>` : ''}
@@ -1762,21 +1766,128 @@ function openPaymentForm(id, item = {}) {
     const btn  = document.getElementById('paySaveBtn');
     const txt  = document.getElementById('paySaveTxt');
     const spin = document.getElementById('paySaveSpin');
+    const receiptWindow = !id ? window.open('about:blank', '_blank') : null;
     btn.disabled = true; txt.style.display = 'none'; spin.style.display = '';
     try {
       const body = Object.fromEntries(new FormData(e.target));
       const method   = id ? 'PATCH' : 'POST';
       const endpoint = id ? `/fees/payments/${id}` : '/fees/payments';
-      await api(endpoint, { method, body: JSON.stringify(body) });
+      const result = await api(endpoint, { method, body: JSON.stringify(body) });
       host.innerHTML = '';
       toast('Payment saved successfully!', 'success');
-      feesPage();
+      if (!id && result.data?._id) {
+        await openFeeReceipt(result.data._id, receiptWindow);
+      } else {
+        feesPage();
+      }
     } catch (err) {
+      if (receiptWindow && !receiptWindow.closed) receiptWindow.close();
       document.getElementById('payMsg').innerHTML = `<div class="alert alert-error"><span class="material-icons-round">error</span>${esc(err.message)}</div>`;
       btn.disabled = false; txt.style.display = ''; spin.style.display = 'none';
     }
   });
 }
+
+
+/* ── A5 fee receipt: print / save as PDF / WhatsApp ─────────────── */
+async function openFeeReceipt(paymentId, preopenedWindow = null) {
+  const receiptWindow = preopenedWindow || window.open('', '_blank');
+  if (!receiptWindow) {
+    toast('Please allow pop-ups to view the receipt.', 'warning');
+    return;
+  }
+
+  receiptWindow.document.write('<!doctype html><title>Loading receipt…</title><p style="font:16px Arial;padding:24px">Loading receipt…</p>');
+  try {
+    const { data: p } = await api(`/fees/payments/${encodeURIComponent(paymentId)}`);
+    const student = p.student || {};
+    const parent = p.parent || {};
+    const phoneRaw = parent.fatherPhone || student.phone || '';
+    const phone = String(phoneRaw).replace(/\\D/g, '');
+    const whatsappPhone = phone.length === 10 ? '91' + phone : phone;
+    const total = Number(p.totalAmount ?? p.amountDue ?? p.baseAmount ?? 0);
+    const paid = Number(p.amountPaid || 0);
+    const balance = Number(p.balance ?? (total - paid));
+    const date = p.paymentDate ? new Date(p.paymentDate).toLocaleDateString('en-IN', {day:'2-digit',month:'long',year:'numeric'}) : '—';
+    const money = value => '₹' + Number(value || 0).toLocaleString('en-IN');
+    const safe = value => String(value ?? '—').replace(/[&<>'"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
+    const receiptNo = p.receiptNumber || '—';
+    const shareText = `Vedantam Play School fee payment receipt\\nReceipt No: ${receiptNo}\\nStudent: ${student.studentName || '—'}\\nAmount received: ${money(paid)}\\nPayment date: ${date}\\nPlease find the attached receipt PDF.`;
+    const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fee Receipt ${safe(receiptNo)}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#172033;font-family:Arial,Helvetica,sans-serif}
+.toolbar{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;padding:16px}
+button{border:0;border-radius:7px;padding:10px 16px;font-weight:700;cursor:pointer;background:#173d70;color:#fff}
+button.secondary{background:#16834a}.hint{text-align:center;color:#526078;font-size:12px;margin:0 12px 12px}
+.receipt{width:148mm;min-height:210mm;margin:0 auto 24px;background:#fff;padding:13mm;border:1px solid #d9e0e8}
+.brand{text-align:center;border-bottom:2px solid #173d70;padding-bottom:12px}
+.brand h1{font-size:22px;letter-spacing:1px;margin:0 0 5px;color:#173d70}
+.brand p{font-size:11px;color:#596579;margin:0}
+.heading{display:flex;justify-content:space-between;align-items:center;margin:18px 0}
+.heading h2{font-size:17px;margin:0;letter-spacing:1px}
+.status{font-size:10px;font-weight:700;color:#16834a;border:1px solid #16834a;padding:6px 10px;border-radius:20px}
+.meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#f5f7fa;padding:12px;font-size:11px}
+.label{color:#68758a;font-size:9px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.value{font-weight:700;font-size:12px;overflow-wrap:anywhere}
+.section{font-size:11px;font-weight:700;color:#173d70;margin:20px 0 9px;text-transform:uppercase;letter-spacing:.6px}
+.details{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}
+.line{border-bottom:1px solid #e5e9ef;padding-bottom:7px}
+table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #e5e9ef}th{background:#f5f7fa;color:#536178;font-size:9px;text-transform:uppercase}
+.amount{text-align:right;font-weight:700}
+.total{margin-top:14px;padding:14px;background:#f1f6fc;display:flex;justify-content:space-between;align-items:center}
+.total span{font-size:11px;font-weight:700;color:#536178}.total strong{font-size:22px;color:#173d70}
+.note{font-size:10px;color:#647084;margin-top:16px}
+.signature{display:flex;justify-content:flex-end;margin-top:48px}.signature div{border-top:1px solid #536178;padding-top:7px;width:150px;text-align:center;font-size:10px}
+@page{size:A5 portrait;margin:0}
+@media print{body{background:#fff}.toolbar,.hint{display:none!important}.receipt{margin:0;border:0;width:148mm;min-height:210mm;page-break-after:avoid}}
+@media screen and (max-width:600px){.receipt{width:100%;min-height:0;padding:24px}}
+</style></head><body>
+<div class="toolbar"><button onclick="window.print()">Print / Save as PDF</button><button class="secondary" onclick="shareWhatsApp()">Share on WhatsApp</button></div>
+<p class="hint">For PDF: choose “Save as PDF” in the print destination. On WhatsApp, attach the saved PDF manually.</p>
+<main class="receipt">
+<header class="brand"><h1>VEDANTAM PLAY SCHOOL</h1><p>FEE PAYMENT RECEIPT</p></header>
+<div class="heading"><h2>PAYMENT RECEIPT</h2><span class="status">${safe(p.status || 'RECORDED').toUpperCase()}</span></div>
+<div class="meta"><div><div class="label">Receipt Number</div><div class="value">${safe(receiptNo)}</div></div><div><div class="label">Payment Date</div><div class="value">${safe(date)}</div></div></div>
+<div class="section">Student Details</div>
+<div class="details">
+<div class="line"><div class="label">Student Name</div><div class="value">${safe(student.studentName)}</div></div>
+<div class="line"><div class="label">Admission Number</div><div class="value">${safe(student.admissionNumber)}</div></div>
+<div class="line"><div class="label">Class / Program</div><div class="value">${safe(student.program || student.section)}</div></div>
+<div class="line"><div class="label">Parent / Guardian</div><div class="value">${safe(parent.fatherName || parent.motherName || student.parentName)}</div></div>
+</div>
+<div class="section">Payment Details</div>
+<table><thead><tr><th>Description</th><th class="amount">Amount</th></tr></thead><tbody>
+<tr><td>${safe(p.feeType)} ${p.month ? ' · ' + safe(p.month) : ''}</td><td class="amount">${money(total)}</td></tr>
+<tr><td>Amount Received</td><td class="amount">${money(paid)}</td></tr>
+<tr><td>Balance Remaining</td><td class="amount">${money(balance)}</td></tr>
+</tbody></table>
+<div class="details" style="margin-top:16px">
+<div class="line"><div class="label">Payment Mode</div><div class="value">${safe(p.paymentMode)}</div></div>
+<div class="line"><div class="label">Transaction / Reference</div><div class="value">${safe(p.transactionId)}</div></div>
+</div>
+<div class="total"><span>AMOUNT RECEIVED</span><strong>${money(paid)}</strong></div>
+<p class="note">This is a computer-generated fee receipt. Please retain it for your records.</p>
+<div class="signature"><div>Authorized Signature</div></div>
+</main>
+<script>
+function shareWhatsApp(){
+ const message = ${JSON.stringify(shareText)};
+ const url = ${JSON.stringify(whatsappPhone ? 'https://wa.me/' + whatsappPhone + '?text=' : 'https://wa.me/?text=')} + encodeURIComponent(message);
+ window.open(url,'_blank','noopener');
+}
+</script></body></html>`;
+    receiptWindow.document.open();
+    receiptWindow.document.write(html);
+    receiptWindow.document.close();
+  } catch (err) {
+    receiptWindow.close();
+    toast('Could not load receipt: ' + err.message, 'error');
+  }
+}
+window.openFeeReceipt = openFeeReceipt;
 
 async function renderFeeStructures(el) {
   const { data } = await api('/fees/structures?limit=100');
