@@ -145,20 +145,44 @@ export const studentFeeSummary = asyncHandler(async (req, res) => {
 
 /* ── MONTHLY COLLECTION SUMMARY ─────────────────────────────────── */
 export const monthlyCollection = asyncHandler(async (req, res) => {
-  const year    = Number(req.query.year || new Date().getFullYear());
+  const parsedYear = Number(req.query.year || new Date().getFullYear());
+  const year = Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100
+    ? parsedYear
+    : new Date().getFullYear();
   const session = req.query.session;
-  const filter  = { year, status: { $in: ['Paid', 'Partial'] } };
+  const filter = {
+    paymentDate: {
+      $gte: new Date(Date.UTC(year, 0, 1)),
+      $lt: new Date(Date.UTC(year + 1, 0, 1))
+    },
+    status: { $in: ['Paid', 'Partial'] },
+    amountPaid: { $gt: 0 }
+  };
   if (session) filter.session = session;
 
-  const months = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  // Collection is grouped by the actual transaction date, not the optional
+  // fee month/year fields, which may be empty for admission or other fees.
   const agg = await FeePayment.aggregate([
     { $match: filter },
-    { $group: { _id: '$month', total: { $sum: '$amountPaid' }, count: { $sum: 1 } } }
+    {
+      $group: {
+        _id: { $month: '$paymentDate' },
+        total: { $sum: '$amountPaid' },
+        count: { $sum: 1 }
+      }
+    }
   ]);
 
-  const result = months.map(m => {
-    const found = agg.find(a => a._id === m);
-    return { month: m, total: found?.total || 0, count: found?.count || 0 };
+  const totalsByMonth = new Map(agg.map(item => [item._id, item]));
+  const result = Array.from({ length: 12 }, (_, index) => {
+    const monthNumber = index + 1;
+    const found = totalsByMonth.get(monthNumber);
+    return {
+      monthNumber,
+      month: monthNumber,
+      total: found?.total || 0,
+      count: found?.count || 0
+    };
   });
 
   ok(res, { data: result });
