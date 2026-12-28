@@ -1766,6 +1766,7 @@ function openPaymentForm(id, item = {}) {
     const btn  = document.getElementById('paySaveBtn');
     const txt  = document.getElementById('paySaveTxt');
     const spin = document.getElementById('paySaveSpin');
+    const receiptWindow = !id ? window.open('about:blank', '_blank') : null;
     btn.disabled = true; txt.style.display = 'none'; spin.style.display = '';
     try {
       const body = Object.fromEntries(new FormData(e.target));
@@ -1775,11 +1776,12 @@ function openPaymentForm(id, item = {}) {
       host.innerHTML = '';
       toast('Payment saved successfully!', 'success');
       if (!id && result.data?._id) {
-        await openFeeReceipt(result.data._id);
+        await openFeeReceipt(result.data._id, receiptWindow);
       } else {
         feesPage();
       }
     } catch (err) {
+      if (receiptWindow && !receiptWindow.closed) receiptWindow.close();
       document.getElementById('payMsg').innerHTML = `<div class="alert alert-error"><span class="material-icons-round">error</span>${esc(err.message)}</div>`;
       btn.disabled = false; txt.style.display = ''; spin.style.display = 'none';
     }
@@ -1788,8 +1790,8 @@ function openPaymentForm(id, item = {}) {
 
 
 /* ── A5 fee receipt: print / save as PDF / WhatsApp ─────────────── */
-async function openFeeReceipt(paymentId) {
-  const receiptWindow = window.open('', '_blank');
+async function openFeeReceipt(paymentId, preopenedWindow = null) {
+  const receiptWindow = preopenedWindow || window.open('', '_blank');
   if (!receiptWindow) {
     toast('Please allow pop-ups to view the receipt.', 'warning');
     return;
