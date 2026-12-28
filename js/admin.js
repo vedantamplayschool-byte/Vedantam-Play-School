@@ -2138,7 +2138,7 @@ async function renderMonthlyFees(el) {
   const year  = new Date().getFullYear();
   const { data } = await api(`/fees/payments/monthly?year=${year}`);
 
-  const totalYear = (data || []).reduce((s, m) => s + (m.total || 0), 0);
+  const totalYear = (data || []).reduce((s, m) => s + (Number(m.total) || 0), 0);
 
   el.innerHTML = `
     <div class="card" style="margin-top:16px">
@@ -2149,13 +2149,17 @@ async function renderMonthlyFees(el) {
       <div class="card-body">
         <div class="monthly-bars">
           ${(data || []).map(m => {
-            const pct = totalYear ? Math.round((m.total / totalYear) * 100) : 0;
-            const monthName = new Date(year, (m._id || m.month) - 1).toLocaleString('en-IN', { month: 'short' });
+            const monthNumber = Number(m.monthNumber ?? m.month);
+            const monthName = Number.isInteger(monthNumber) && monthNumber >= 1 && monthNumber <= 12
+              ? new Date(year, monthNumber - 1, 1).toLocaleString('en-IN', { month: 'short' })
+              : '—';
+            const amount = Number(m.total) || 0;
+            const pct = totalYear ? Math.round((amount / totalYear) * 100) : 0;
             return `<div class="month-bar-wrap">
               <div class="month-bar-track">
-                <div class="month-bar-fill" style="height:${Math.max(pct, 2)}%"></div>
+                <div class="month-bar-fill" style="height:${Math.max(pct, amount > 0 ? 2 : 0)}%"></div>
               </div>
-              <div class="month-bar-val">${fmtCurrency(m.total)}</div>
+              <div class="month-bar-val">${fmtCurrency(amount)}</div>
               <div class="month-bar-label">${monthName}</div>
             </div>`;
           }).join('')}
