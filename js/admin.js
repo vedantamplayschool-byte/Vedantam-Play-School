@@ -1581,7 +1581,7 @@ async function feesPage() {
       <button class="tab-btn active" data-tab="payments">Payments</button>
       <button class="tab-btn" data-tab="structures">Fee Structures</button>
       <button class="tab-btn" data-tab="monthly">Monthly Summary</button>
-      <button class="tab-btn" data-tab="register">Fee Register</button>
+      
     </div>
     <div id="feeTabContent"></div>`;
 
@@ -1594,7 +1594,6 @@ async function feesPage() {
       if (tabKey === 'payments')   await renderFeePayments(el);
       if (tabKey === 'structures') await renderFeeStructures(el);
       if (tabKey === 'monthly')    await renderMonthlyFees(el);
-      if (tabKey === 'register')    await renderFeeRegister(el);
     } catch (err) {
       el.innerHTML = `<div class="alert alert-error" style="margin-top:16px"><span class="material-icons-round">error</span>${esc(err.message)}</div>`;
     }
@@ -1641,41 +1640,90 @@ async function renderFeeRegister(el) {
 }
 
 async function renderFeePayments(el) {
-  const { data } = await api('/fees/payments?limit=100&sort=-paymentDate');
-
-  const addBtn = canEdit() ? `<button class="btn btn-primary" id="addPaymentBtn">
-    <span class="material-icons-round" style="font-size:18px">add</span> Record Payment
-  </button>` : '';
-
+  const [{ data: payments = [] }, { data: records = [] }] = await Promise.all([
+    api('/fees/payments?limit=100&sort=-paymentDate'),
+    api('/fees/register?limit=500')
+  ]);
+  const addBtn = canEdit() ? `<button class="btn btn-primary" id="addFeeRecordBtn"><span class="material-icons-round" style="font-size:18px">add</span> Add Student Fee Record</button>` : '';
+  const paymentBtn = canEdit() ? `<button class="btn btn-secondary" id="addPaymentBtn"><span class="material-icons-round" style="font-size:18px">payments</span> Record Transaction</button>` : '';
   el.innerHTML = `
-    <div id="paymentFormHost"></div>
+    <div id="feeRegisterFormHost"></div>
     <div class="card" style="margin-top:16px">
-      <div class="card-head">
-        <span class="card-title">Fee Payments (${data.length})</span>
-        <div style="display:flex;gap:8px">${addBtn}</div>
+      <div class="card-head" style="flex-wrap:wrap;gap:10px">
+        <div><span class="card-title">Student Fee Records (${records.length})</span><div class="td-sub">All 16 columns from the original Excel fee sheet</div></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">${addBtn}</div>
       </div>
-      <div class="table-wrap">${buildPaymentsTable(data)}</div>
-    </div>`;
-
-  if (canEdit()) {
-    document.getElementById('addPaymentBtn')?.addEventListener('click', () => openPaymentForm(null));
-  }
-
+      <div class="table-wrap" style="overflow-x:auto">
+        ${buildFeeRegisterTable(records)}
+      </div>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <div class="card-head" style="flex-wrap:wrap;gap:10px">
+        <div><span class="card-title">Payment Transaction History (${payments.length})</span><div class="td-sub">New receipts and dated payment transactions</div></div>
+        ${paymentBtn}
+      </div>
+      <div class="table-wrap">${buildPaymentsTable(payments)}</div>
+    </div>
+    <div id="paymentFormHost"></div>`;
+  document.getElementById('addFeeRecordBtn')?.addEventListener('click', () => openFeeRegisterForm(null));
+  document.getElementById('addPaymentBtn')?.addEventListener('click', () => openPaymentForm(null));
   el.addEventListener('click', async e => {
+    const edit = e.target.closest('[data-fee-record-edit]');
+    if (edit) openFeeRegisterForm(edit.dataset.feeRecordEdit, records.find(r => r._id === edit.dataset.feeRecordEdit));
     const btn = e.target.closest('[data-pay-action]');
     if (!btn) return;
     const { payAction, id } = btn.dataset;
     if (payAction === 'receipt') openFeeReceipt(id);
-    if (payAction === 'edit')   openPaymentForm(id, data.find(x => x._id === id));
+    if (payAction === 'edit') openPaymentForm(id, payments.find(x => x._id === id));
     if (payAction === 'delete' && canAdmin()) {
       if (!confirm('Delete this payment record? This cannot be undone.')) return;
-      try {
-        await api(`/fees/payments/${id}`, { method: 'DELETE' });
-        toast('Payment deleted', 'success');
-        renderFeePayments(el);
-      } catch (err) { toast(err.message, 'error'); }
+      try { await api(`/fees/payments/${id}`, { method: 'DELETE' }); toast('Payment deleted', 'success'); renderFeePayments(el); }
+      catch (err) { toast(err.message, 'error'); }
     }
   });
+}
+
+function buildFeeRegisterTable(data) {
+  const money = v => v === null || v === undefined || v === '' ? '—' : (typeof v === 'number' ? fmtCurrency(v) : esc(v));
+  const rows = data.map((r,i) => `<tr>
+    <td>${r.sheetRow ?? i+1}</td><td>${esc(r.admissionNumber || r.sheetAdmissionNumber || '—')}</td>
+    <td><div class="td-main">${esc(r.studentName || '—')}</div></td><td>${esc(r.class || '—')}</td>
+    <td>${r.dateOfBirth ? fmtDate(r.dateOfBirth) : '—'}</td><td>${esc(r.parentGuardian || '—')}</td>
+    <td>${esc(r.mobileNumber || '—')}</td><td>${esc(r.remarks || '—')}</td>
+    <td>${money(r.totalFees)}</td><td>${money(r.feesPaid)}</td><td>${money(r.registrationFee)}</td>
+    <td>${money(r.admissionFee)}</td><td>${money(r.term1Fee)}</td><td>${money(r.term2Fee)}</td>
+    <td>${money(r.term3Fee)}</td><td>${money(r.feesDue)}</td>
+    <td>${canEdit() ? `<button class="btn btn-secondary btn-sm" data-fee-record-edit="${r._id}"><span class="material-icons-round" style="font-size:14px">edit</span></button>` : '—'}</td>
+  </tr>`).join('');
+  return `<table style="min-width:1600px"><thead><tr><th>S.No.</th><th>ADM. NO.</th><th>STUDENT NAME</th><th>CLASS</th><th>DATE OF BIRTH</th><th>PARENT/GUARDIAN</th><th>MOBILE NUMBER</th><th>REMARKS</th><th>TOTAL FEES</th><th>FEES PAID</th><th>REGISTRATION FEE</th><th>ADMISSION FEE</th><th>TERM 1 FEE</th><th>TERM 2 FEE</th><th>TERM 3 FEE</th><th>FEES DUE</th><th>ACTION</th></tr></thead><tbody>${rows || '<tr><td colspan="17">No student fee records found.</td></tr>'}</tbody></table>`;
+}
+
+function openFeeRegisterForm(id, item = {}) {
+  const host = document.getElementById('feeRegisterFormHost');
+  const fields = [
+    ['admissionNumber','ADM. NO.','text'],['studentName','STUDENT NAME','text'],['class','CLASS','text'],
+    ['dateOfBirth','DATE OF BIRTH','date'],['parentGuardian','PARENT/GUARDIAN','text'],['mobileNumber','MOBILE NUMBER','tel'],
+    ['remarks','REMARKS','text'],['totalFees','TOTAL FEES','text'],['feesPaid','FEES PAID','text'],
+    ['registrationFee','REGISTRATION FEE','text'],['admissionFee','ADMISSION FEE','text'],
+    ['term1Fee','TERM 1 FEE','text'],['term2Fee','TERM 2 FEE','text'],['term3Fee','TERM 3 FEE','text'],['feesDue','FEES DUE','text']
+  ];
+  host.innerHTML = `<div class="form-card"><h2>${id ? 'Edit' : 'Add'} Student Fee Record</h2>
+    <form id="feeRegisterForm"><div class="form-grid">
+      ${fields.map(([name,label,type]) => `<div class="form-group"><label class="form-label">${label}</label><input class="form-input" name="${name}" type="${type}" value="${esc(type==='date' && item[name] ? new Date(item[name]).toISOString().slice(0,10) : item[name] ?? '')}" ${name==='studentName'?'required':''}></div>`).join('')}
+      <div class="form-actions col-full"><button class="btn btn-primary" type="submit">${id?'Update':'Save'} Fee Record</button><button class="btn btn-secondary" type="button" id="feeRecordCancel">Cancel</button></div>
+      <div class="col-full" id="feeRecordMsg"></div>
+    </div></form></div>`;
+  host.scrollIntoView({behavior:'smooth',block:'start'});
+  document.getElementById('feeRecordCancel').onclick=()=>{host.innerHTML='';};
+  document.getElementById('feeRegisterForm').onsubmit=async e=>{
+    e.preventDefault();
+    const body=Object.fromEntries(new FormData(e.target));
+    Object.keys(body).forEach(k=>{if(body[k]==='') body[k]=null;});
+    try {
+      await api(id?`/fees/register/${id}`:'/fees/register',{method:id?'PATCH':'POST',body:JSON.stringify(body)});
+      toast('Student fee record saved','success'); renderFeePayments(document.getElementById('feeTabContent'));
+    } catch(err) { document.getElementById('feeRecordMsg').innerHTML=`<div class="alert alert-error">${esc(err.message)}</div>`; }
+  };
 }
 
 function buildPaymentsTable(items) {
