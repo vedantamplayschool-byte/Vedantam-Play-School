@@ -1581,6 +1581,7 @@ async function feesPage() {
       <button class="tab-btn active" data-tab="payments">Payments</button>
       <button class="tab-btn" data-tab="structures">Fee Structures</button>
       <button class="tab-btn" data-tab="monthly">Monthly Summary</button>
+      <button class="tab-btn" data-tab="register">Fee Register</button>
     </div>
     <div id="feeTabContent"></div>`;
 
@@ -1593,6 +1594,7 @@ async function feesPage() {
       if (tabKey === 'payments')   await renderFeePayments(el);
       if (tabKey === 'structures') await renderFeeStructures(el);
       if (tabKey === 'monthly')    await renderMonthlyFees(el);
+      if (tabKey === 'register')    await renderFeeRegister(el);
     } catch (err) {
       el.innerHTML = `<div class="alert alert-error" style="margin-top:16px"><span class="material-icons-round">error</span>${esc(err.message)}</div>`;
     }
@@ -1600,6 +1602,42 @@ async function feesPage() {
 
   tabs.forEach(t => t.addEventListener('click', () => showTab(t.dataset.tab)));
   await showTab('payments');
+}
+
+
+async function renderFeeRegister(el) {
+  const { data = [] } = await api('/fees/register?limit=200');
+  const money = value => value === null || value === undefined || value === '' ? '—' : (typeof value === 'number' ? '₹' + value.toLocaleString('en-IN') : esc(value));
+  const date = value => value ? fmtDate(value) : '—';
+  const rows = data.map((r, i) => `<tr>
+    <td>${r.sheetRow ?? i + 1}</td>
+    <td style="font-family:monospace;white-space:nowrap">${esc(r.admissionNumber || r.sheetAdmissionNumber || '—')}</td>
+    <td><div class="td-main">${esc(r.studentName || '—')}</div></td>
+    <td>${esc(r.class || '—')}</td>
+    <td>${date(r.dateOfBirth)}</td>
+    <td>${esc(r.parentGuardian || '—')}</td>
+    <td>${esc(r.mobileNumber || '—')}</td>
+    <td>${esc(r.remarks || '—')}</td>
+    <td>${money(r.totalFees)}</td>
+    <td>${money(r.feesPaid)}</td>
+    <td>${money(r.registrationFee)}</td>
+    <td>${money(r.admissionFee)}</td>
+    <td>${money(r.term1Fee)}</td>
+    <td>${money(r.term2Fee)}</td>
+    <td>${money(r.term3Fee)}</td>
+    <td>${money(r.feesDue)}</td>
+  </tr>`).join('');
+  el.innerHTML = `
+    <div class="alert alert-info" style="margin:12px 0">Excel fee register · Original entries preserved. Admission numbers are taken from the student database wherever matched.</div>
+    <div class="card">
+      <div class="card-head"><span class="card-title">Student Fee Register (${data.length})</span></div>
+      <div class="table-wrap" style="overflow-x:auto">
+        <table style="min-width:1500px">
+          <thead><tr><th>S.No.</th><th>ADM. NO.</th><th>STUDENT NAME</th><th>CLASS</th><th>DATE OF BIRTH</th><th>PARENT/GUARDIAN</th><th>MOBILE NUMBER</th><th>REMARKS</th><th>TOTAL FEES</th><th>FEES PAID</th><th>REGISTRATION FEE</th><th>ADMISSION FEE</th><th>TERM 1 FEE</th><th>TERM 2 FEE</th><th>TERM 3 FEE</th><th>FEES DUE</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="16">No fee register rows found.</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>`;
 }
 
 async function renderFeePayments(el) {
