@@ -744,10 +744,10 @@ const RESOURCES = {
       <td><div class="td-main">${esc(r.title)}</div></td>
       <td>${esc(r.category || '')}</td>`,
     fields: [
-      { name: 'title',        label: 'Title',         type: 'text',     required: true },
+      { name: 'title',        label: 'Celebration / Album Title', type: 'text', required: true },
       { name: 'category',     label: 'Category',      type: 'text' },
       { name: 'description',  label: 'Description',   type: 'textarea', wide: true },
-      { name: 'image',        label: 'Photo',         type: 'file',     wide: true },
+      { name: 'image',        label: 'Photos (select multiple)', type: 'file', multiple: true, wide: true },
       { name: 'isFeatured',   label: 'Featured',      type: 'boolean' },
       { name: 'displayOrder', label: 'Display Order', type: 'number' }
     ]
@@ -1160,6 +1160,13 @@ function openForm(key, config, id) {
         for (const [k] of [...fd.entries()]) { if (k.startsWith('_s')) fd.delete(k); }
       }
 
+      if (key === 'gallery' && !id) {
+        const selected = [...(e.target.querySelector('input[name="image"]')?.files || [])];
+        if (!selected.length) throw new Error('Please select at least one photo.');
+        const values = Object.fromEntries(fd.entries());
+        for (const file of selected) { const photoData = new FormData(); for (const [name,value] of Object.entries(values)) if(name !== 'image') photoData.append(name,value); photoData.append('image',file); await api(config.endpoint,{method:'POST',body:photoData}); }
+        host.innerHTML=''; toast(`${selected.length} photo(s) added to "${values.title}"!`,'success'); navigate(key); return;
+      }
       const method   = id ? 'PATCH' : 'POST';
       const endpoint = `${config.endpoint}${id ? '/' + id : ''}`;
       const result   = await api(endpoint, { method, body: fd });
@@ -1248,7 +1255,7 @@ function renderField(f, value) {
   if (f.type === 'file') {
     const preview = value ? `<img src="${esc(value)}" alt="" style="height:58px;margin-top:8px;border-radius:8px;object-fit:cover">` : '';
     return `<div class="${wrapCls}">${label}
-      <input id="ff_${f.name}" name="${f.name}" type="file" accept="image/*" class="form-input" style="padding:8px">
+      <input id="ff_${f.name}" name="${f.name}" type="file" accept="image/*" class="form-input" ${f.multiple ? "multiple" : ""} style="padding:8px">
       ${preview}
     </div>`;
   }
