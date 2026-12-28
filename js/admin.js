@@ -1670,6 +1670,14 @@ async function renderFeePayments(el) {
   el.addEventListener('click', async e => {
     const edit = e.target.closest('[data-fee-record-edit]');
     if (edit) openFeeRegisterForm(edit.dataset.feeRecordEdit, records.find(r => r._id === edit.dataset.feeRecordEdit));
+    const historicalBtn = e.target.closest('[data-historical-fee-receipt]');
+    if (historicalBtn) {
+      const record = records.find(r => r._id === historicalBtn.dataset.recordId);
+      const head = historicalBtn.dataset.feeHead;
+      const paidHead = getHistoricalPaidHeads(record).find(x => x.key === head);
+      if (record && paidHead) openHistoricalFeeReceipt(record, paidHead);
+      return;
+    }
     const btn = e.target.closest('[data-pay-action]');
     if (!btn) return;
     const { payAction, id } = btn.dataset;
@@ -1683,9 +1691,87 @@ async function renderFeePayments(el) {
   });
 }
 
+function getHistoricalPaidHeads(record) {
+  if (!record || record.feesPaid == null || record.feesPaid === '') return [];
+  const raw = String(record.feesPaid).trim();
+  const paidAmounts = raw.split('+').map(part => Number(part.trim())).filter(n => Number.isFinite(n) && n > 0);
+  if (!paidAmounts.length) return [];
+  const heads = [
+    ['registrationFee', 'Registration Fee'],
+    ['admissionFee', 'Admission Fee'],
+    ['term1Fee', 'Term 1 Fee'],
+    ['term2Fee', 'Term 2 Fee'],
+    ['term3Fee', 'Term 3 Fee']
+  ];
+  const available = [...paidAmounts];
+  const matched = [];
+  heads.forEach(([key, label]) => {
+    const amount = Number(record[key]);
+    if (!Number.isFinite(amount) || amount <= 0) return;
+    const index = available.findIndex(value => value === amount);
+    if (index !== -1) {
+      matched.push({ key, label, amount });
+      available.splice(index, 1);
+    }
+  });
+  return matched;
+}
+
+function openHistoricalFeeReceipt(record, feeHead) {
+  const receiptWindow = window.open('', '_blank');
+  if (!receiptWindow) { toast('Please allow pop-ups to view the receipt.', 'warning'); return; }
+  const safe = value => String(value ?? '—').replace(/[&<>'"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
+  const money = value => '₹' + Number(value || 0).toLocaleString('en-IN');
+  const admission = record.admissionNumber || record.sheetAdmissionNumber || 'NO-ADM';
+  const receiptNo = `HIST-${String(admission).replace(/[^a-z0-9]/gi,'')}-${feeHead.key.replace(/Fee$/,'').toUpperCase()}`;
+  const phone = String(record.mobileNumber || '').replace(/\D/g, '');
+  const whatsappPhone = phone.length === 10 ? '91' + phone : phone;
+  const shareText = `Vedantam Play School historical fee receipt\nReceipt No: ${receiptNo}\nStudent: ${record.studentName || '—'}\nFee head: ${feeHead.label}\nAmount recorded as paid: ${money(feeHead.amount)}\nHistorical record; original payment date and mode were not available.\nPlease find the attached receipt PDF.`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safe(receiptNo)}</title>
+  <style>
+  *{box-sizing:border-box}body{margin:0;background:#eef1f5;color:#172033;font-family:Arial,Helvetica,sans-serif}
+  .toolbar{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;padding:16px}
+  button{border:0;border-radius:7px;padding:10px 16px;font-weight:700;cursor:pointer;background:#173d70;color:#fff}
+  button.secondary{background:#16834a}.hint{text-align:center;color:#526078;font-size:12px;margin:0 12px 12px}
+  .receipt{width:148mm;min-height:210mm;margin:0 auto 24px;background:#fff;padding:13mm;border:1px solid #d9e0e8}
+  .brand{text-align:center;border-bottom:2px solid #173d70;padding-bottom:12px}.brand h1{font-size:22px;letter-spacing:1px;margin:0 0 5px;color:#173d70}.brand p{font-size:11px;color:#596579;margin:0}
+  .heading{display:flex;justify-content:space-between;align-items:center;margin:18px 0}.heading h2{font-size:17px;margin:0}
+  .status{font-size:10px;font-weight:700;color:#16834a;border:1px solid #16834a;padding:6px 10px;border-radius:20px}
+  .meta{display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#f5f7fa;padding:12px;font-size:11px}
+  .label{color:#68758a;font-size:9px;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}.value{font-weight:700;font-size:12px;overflow-wrap:anywhere}
+  .section{font-size:11px;font-weight:700;color:#173d70;margin:20px 0 9px;text-transform:uppercase}
+  .details{display:grid;grid-template-columns:1fr 1fr;gap:14px 18px}.line{border-bottom:1px solid #e5e9ef;padding-bottom:7px}
+  table{width:100%;border-collapse:collapse;font-size:11px;margin-top:8px}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid #e5e9ef}th{background:#f5f7fa;color:#536178;font-size:9px;text-transform:uppercase}
+  .total{margin-top:14px;padding:14px;background:#f1f6fc;display:flex;justify-content:space-between;align-items:center}.total span{font-size:11px;font-weight:700;color:#536178}.total strong{font-size:22px;color:#173d70}
+  .note{font-size:10px;color:#647084;margin-top:16px;line-height:1.5}.signature{display:flex;justify-content:flex-end;margin-top:48px}.signature div{border-top:1px solid #536178;padding-top:7px;width:150px;text-align:center;font-size:10px}
+  @page{size:A5 portrait;margin:0}@media print{body{background:#fff}.toolbar,.hint{display:none!important}.receipt{margin:0;border:0;width:148mm;min-height:210mm;page-break-after:avoid}}
+  @media screen and (max-width:600px){.receipt{width:100%;min-height:0;padding:24px}}
+  </style></head><body>
+  <div class="toolbar"><button onclick="window.print()">Print / Save as PDF</button><button class="secondary" onclick="shareWhatsApp()">Share on WhatsApp</button></div>
+  <p class="hint">Save as PDF from the print dialog. Attach the saved PDF manually in WhatsApp.</p>
+  <main class="receipt"><header class="brand"><h1>VEDANTAM PLAY SCHOOL</h1><p>HISTORICAL FEE RECEIPT</p></header>
+  <div class="heading"><h2>FEE RECEIPT</h2><span class="status">HISTORICAL RECORD</span></div>
+  <div class="meta"><div><div class="label">Receipt Number</div><div class="value">${safe(receiptNo)}</div></div><div><div class="label">Payment Date</div><div class="value">Not available in original record</div></div></div>
+  <div class="section">Student Details</div><div class="details">
+  <div class="line"><div class="label">Student Name</div><div class="value">${safe(record.studentName)}</div></div>
+  <div class="line"><div class="label">Admission Number</div><div class="value">${safe(admission)}</div></div>
+  <div class="line"><div class="label">Class</div><div class="value">${safe(record.class)}</div></div>
+  <div class="line"><div class="label">Parent / Guardian</div><div class="value">${safe(record.parentGuardian)}</div></div></div>
+  <div class="section">Payment Details</div><table><thead><tr><th>Fee Head</th><th>Record Status</th><th style="text-align:right">Amount</th></tr></thead>
+  <tbody><tr><td>${safe(feeHead.label)}</td><td>Recorded as paid</td><td style="text-align:right;font-weight:700">${money(feeHead.amount)}</td></tr></tbody></table>
+  <div class="total"><span>AMOUNT RECORDED AS PAID</span><strong>${money(feeHead.amount)}</strong></div>
+  <p class="note">This receipt is generated from the school's historical fee register. The original register records this amount under FEES PAID and the corresponding fee head. Original payment date, payment mode and transaction reference were not supplied, so they are not stated here. This document is a historical record receipt, not a newly recorded transaction.</p>
+  <div class="signature"><div>Authorized Signatory</div></div></main>
+  <script>function shareWhatsApp(){const text=${JSON.stringify(shareText)};const phone=${JSON.stringify(whatsappPhone)};const url='https://wa.me/'+phone+'?text='+encodeURIComponent(text);window.open(url,'_blank');}</script>
+  </body></html>`;
+  receiptWindow.document.open(); receiptWindow.document.write(html); receiptWindow.document.close();
+}
+
 function buildFeeRegisterTable(data) {
   const money = v => v === null || v === undefined || v === '' ? '—' : (typeof v === 'number' ? fmtCurrency(v) : esc(v));
-  const rows = data.map((r,i) => `<tr>
+  const rows = data.map((r,i) => {
+    const receiptButtons = getHistoricalPaidHeads(r).map(head => `<button class="btn btn-secondary btn-sm" style="margin:2px" data-historical-fee-receipt data-record-id="${r._id}" data-fee-head="${head.key}" title="Historical ${head.label} receipt">${esc(head.label)}</button>`).join('');
+    return `<tr>
     <td>${r.sheetRow ?? i+1}</td><td>${esc(r.admissionNumber || r.sheetAdmissionNumber || '—')}</td>
     <td><div class="td-main">${esc(r.studentName || '—')}</div></td><td>${esc(r.class || '—')}</td>
     <td>${r.dateOfBirth ? fmtDate(r.dateOfBirth) : '—'}</td><td>${esc(r.parentGuardian || '—')}</td>
@@ -1693,9 +1779,11 @@ function buildFeeRegisterTable(data) {
     <td>${money(r.totalFees)}</td><td>${money(r.feesPaid)}</td><td>${money(r.registrationFee)}</td>
     <td>${money(r.admissionFee)}</td><td>${money(r.term1Fee)}</td><td>${money(r.term2Fee)}</td>
     <td>${money(r.term3Fee)}</td><td>${money(r.feesDue)}</td>
+    <td>${receiptButtons || '—'}</td>
     <td>${canEdit() ? `<button class="btn btn-secondary btn-sm" data-fee-record-edit="${r._id}"><span class="material-icons-round" style="font-size:14px">edit</span></button>` : '—'}</td>
-  </tr>`).join('');
-  return `<table style="min-width:1600px"><thead><tr><th>S.No.</th><th>ADM. NO.</th><th>STUDENT NAME</th><th>CLASS</th><th>DATE OF BIRTH</th><th>PARENT/GUARDIAN</th><th>MOBILE NUMBER</th><th>REMARKS</th><th>TOTAL FEES</th><th>FEES PAID</th><th>REGISTRATION FEE</th><th>ADMISSION FEE</th><th>TERM 1 FEE</th><th>TERM 2 FEE</th><th>TERM 3 FEE</th><th>FEES DUE</th><th>ACTION</th></tr></thead><tbody>${rows || '<tr><td colspan="17">No student fee records found.</td></tr>'}</tbody></table>`;
+  </tr>`;
+  }).join('');
+  return `<table style="min-width:1800px"><thead><tr><th>S.No.</th><th>ADM. NO.</th><th>STUDENT NAME</th><th>CLASS</th><th>DATE OF BIRTH</th><th>PARENT/GUARDIAN</th><th>MOBILE NUMBER</th><th>REMARKS</th><th>TOTAL FEES</th><th>FEES PAID</th><th>REGISTRATION FEE</th><th>ADMISSION FEE</th><th>TERM 1 FEE</th><th>TERM 2 FEE</th><th>TERM 3 FEE</th><th>FEES DUE</th><th>HISTORICAL RECEIPTS</th><th>ACTION</th></tr></thead><tbody>${rows || '<tr><td colspan="18">No student fee records found.</td></tr>'}</tbody></table>`;
 }
 
 function openFeeRegisterForm(id, item = {}) {
